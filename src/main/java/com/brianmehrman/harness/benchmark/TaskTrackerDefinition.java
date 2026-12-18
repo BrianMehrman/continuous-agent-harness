@@ -1,12 +1,13 @@
 package com.brianmehrman.harness.benchmark;
 import com.brianmehrman.harness.workspace.*;
+import com.brianmehrman.harness.runs.BenchmarkDefinition;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 @Component
-public class TaskTrackerDefinition {
+public class TaskTrackerDefinition implements BenchmarkDefinition {
     public static final List<String> CASES=List.of("empty","add_list","complete","complete_twice","restart","isolated_dirs","unicode_spaces","duplicate_descriptions","invalid_command","invalid_args","invalid_id","invalid_description","failed_write","agent_tests","readme");
     private final BenchmarkStarter starter;
     public TaskTrackerDefinition(BenchmarkStarter starter) { this.starter=starter; }

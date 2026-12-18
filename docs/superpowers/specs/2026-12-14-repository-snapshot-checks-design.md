@@ -1,6 +1,6 @@
 # Repository snapshot checks design
 
-Status: Owner-approved approach, 2026-12-14. Implementation and verification remain open.
+Status: Owner-approved contract approach, 2026-12-14; review findings incorporated 2026-12-15. Implementation and verification remain open. Cross-reference: [LAB-02 backlog](https://github.com/BrianMehrman/ai-engineering-lab/blob/72dbe981239437123553718c49fffb588672f63e/plan/08%20-%20Backlog.md).
 
 ## Intent
 
@@ -11,7 +11,8 @@ Repository tasks created from this harness should be able to run their own build
 - Keep repository snapshots immutable, bounded, and selected from the committed Git tree. Preserve the existing blanket exclusion of `benchmark/` sources and fixtures.
 - Keep `TaskTrackerEvaluator`, `TaskTrackerCases`, and the case-name list in `TaskTrackerDefinition` host-only. Do not change evaluator decisions, tool semantics, run state, database schema, or M3 scope.
 - Preserve the benchmark evaluator's source digest coverage when public contracts move out of `benchmark/`.
-- A successful check means the repository runner's host-owned `BUILD` and `TEST` receipts succeed for a representative snapshot. A scripted repository task reaching Ready for review is not by itself proof that those checks passed.
+- Preserve the existing snapshot exclusion of `src/test/resources`. The two small public Ollama response fixtures currently needed by unit tests can live inside their test source; do not broaden model-visible paths to fix a test resource dependency.
+- A successful pre-merge check means the repository runner's host-owned `BUILD` and `TEST` receipts succeed for a representative filtered snapshot. LAB-02 closes only after a post-merge repository console task, based on local `main`, records a successful check and shows that receipt in the console. Ready for review alone is not proof that the check passed. Any live model run needs its own bounded authorization and evidence.
 
 ## Approaches
 
@@ -21,6 +22,6 @@ Repository tasks created from this harness should be able to run their own build
 
 ## Proposed change and verification
 
-Move only the contracts and the dependency edge; keep JSON field names and evaluator outcomes unchanged. Update benchmark-side imports, `RunCommandService` injection, and affected tests. Check that the imported source set contains the shared contracts but no benchmark Java source or private fixtures. Run focused unit tests, then build and test the filtered source in the pinned repository runner using a temporary snapshot from this branch. Record the exact commands, commit, receipt statuses, and environmental limits. A full console task on `main` can be repeated after the PR merges because repository intake intentionally accepts only local `main`.
+For production code, move only the contracts and the dependency edge; keep JSON field names and evaluator outcomes unchanged. Update benchmark-side imports, `RunCommandService` injection, and affected tests. Embed the two small public Ollama response fixtures in `OllamaAdapterTest`, then remove their unused resource files. Scan imported production and test Java for excluded benchmark imports. Check that the imported source set contains the shared contracts but no benchmark Java source or private fixtures. Run focused unit tests, then build and test the filtered source in the pinned repository runner using a temporary snapshot from this branch. Record the exact commands, commit, receipt statuses, and environmental limits. After the PR merges, verify the console path on local `main` and confirm a successful host check receipt is visible before marking LAB-02 complete; if that needs a live model run, obtain bounded authorization first. Repository intake intentionally accepts only local `main`.
 
 This design does not approve a live model experiment or the M3 implementation.

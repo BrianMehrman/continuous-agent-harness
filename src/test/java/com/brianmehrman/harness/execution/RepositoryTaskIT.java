@@ -2,7 +2,6 @@ package com.brianmehrman.harness.execution;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.brianmehrman.harness.benchmark.Evaluator;
 import com.brianmehrman.harness.model.ModelReply;
 import com.brianmehrman.harness.model.OllamaProfile;
 import com.brianmehrman.harness.model.ProfileRevisionStore;

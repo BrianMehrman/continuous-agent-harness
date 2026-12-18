@@ -1,4 +1,4 @@
-package com.brianmehrman.harness.benchmark;
+package com.brianmehrman.harness.execution;
 import java.util.List;
 public record Evaluation(boolean passed, String snapshotSha256, String artifactSha256,
                          String evaluatorVersion, long seed, List<String> failedCases,

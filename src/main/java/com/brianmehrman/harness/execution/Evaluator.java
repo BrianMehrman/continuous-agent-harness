@@ -1,4 +1,4 @@
-package com.brianmehrman.harness.benchmark;
+package com.brianmehrman.harness.execution;
 import com.brianmehrman.harness.workspace.SnapshotRef;
 public interface Evaluator {
     Evaluation evaluate(String runId, String invocationId, SnapshotRef snapshot, long seed, long deadlineEpochMillis);

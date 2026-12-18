@@ -1,6 +1,5 @@
 package com.brianmehrman.harness.execution;
 
-import com.brianmehrman.harness.benchmark.Evaluator;
 import com.brianmehrman.harness.model.ModelCall;
 import com.brianmehrman.harness.model.ModelReply;
 import com.brianmehrman.harness.model.ProfileRevisionStore;
