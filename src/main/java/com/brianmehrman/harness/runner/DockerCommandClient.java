@@ -21,6 +21,12 @@ public class DockerCommandClient {
     static class Collision extends RuntimeException { Collision() { super("Container ownership mismatch"); } }
     record Reply(int code,byte[] out,String error) {}
 
+    static List<String> resourceLimits(boolean repository) {
+        return repository
+                ? List.of("--memory","2g","--memory-swap","2g","--pids-limit","512")
+                : List.of("--memory","1g","--memory-swap","1g","--pids-limit","128");
+    }
+
     Optional<Container> inspect(String name,String hash) {
         Reply reply=command(List.of("container","inspect",name),null,65536);
         if(reply.code()!=0) {
@@ -35,8 +41,9 @@ public class DockerCommandClient {
     void create(String name,String hash,String image,Operation operation,long deadline,boolean repository) {
         List<String> args=new ArrayList<>(List.of("create","--name",name,"--pull","never",
             "--label","harness.owner="+OWNER,"--label","harness.input="+hash,
-            "--network","none","--read-only","--user","1000:1000","--cpus","2",
-            "--memory","1g","--memory-swap","1g","--pids-limit","128","--cap-drop","ALL",
+            "--network","none","--read-only","--user","1000:1000","--cpus","2"));
+        args.addAll(resourceLimits(repository));
+        args.addAll(List.of("--cap-drop","ALL",
             "--security-opt","no-new-privileges:true","--restart","no",
             "--log-driver","local","--log-opt","max-size=32m","--log-opt","max-file=1","--log-opt","compress=false",
             "--tmpfs","/work:rw,nosuid,nodev,size=512m,mode=1777",

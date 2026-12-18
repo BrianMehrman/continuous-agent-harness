@@ -1,6 +1,5 @@
 package com.brianmehrman.harness.execution;
 
-import com.brianmehrman.harness.benchmark.Evaluator;
 import com.brianmehrman.harness.runner.InvocationRequest;
 import com.brianmehrman.harness.runner.InvocationResult;
 import com.brianmehrman.harness.runner.Operation;
@@ -166,7 +165,7 @@ public final class ToolRouter {
         response.put("failedCases", verdict.failedCases());
         response.put("artifactSha256", verdict.artifactSha256());
         return ok(call, call.snapshot(), response, true, verdict.passed(),
-                verdict.outcome() == com.brianmehrman.harness.benchmark.Evaluation.Outcome.INFRASTRUCTURE_FAILED
+                verdict.outcome() == Evaluation.Outcome.INFRASTRUCTURE_FAILED
                         ? "EVALUATOR_INFRASTRUCTURE_FAILED" : null);
     }
 

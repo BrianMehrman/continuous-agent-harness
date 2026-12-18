@@ -2,8 +2,6 @@ package com.brianmehrman.harness.execution;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.brianmehrman.harness.benchmark.Evaluation;
-import com.brianmehrman.harness.benchmark.Evaluator;
 import com.brianmehrman.harness.model.ToolRequest;
 import com.brianmehrman.harness.runner.InvocationRequest;
 import com.brianmehrman.harness.runner.InvocationResult;

@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.brianmehrman.harness.benchmark.fixtures.BrokenTracker;
 import com.brianmehrman.harness.benchmark.fixtures.GoodTracker;
+import com.brianmehrman.harness.execution.Evaluation;
+import com.brianmehrman.harness.execution.Evaluator;
 import com.brianmehrman.harness.workspace.SnapshotHasher;
 import com.brianmehrman.harness.workspace.SnapshotRef;
 import com.brianmehrman.harness.workspace.WorkspaceStore;

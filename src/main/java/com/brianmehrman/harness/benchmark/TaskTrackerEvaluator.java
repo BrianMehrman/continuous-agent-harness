@@ -1,5 +1,7 @@
 package com.brianmehrman.harness.benchmark;
 
+import com.brianmehrman.harness.execution.Evaluation;
+import com.brianmehrman.harness.execution.Evaluator;
 import com.brianmehrman.harness.runner.*;
 import com.brianmehrman.harness.workspace.*;
 import java.io.*;

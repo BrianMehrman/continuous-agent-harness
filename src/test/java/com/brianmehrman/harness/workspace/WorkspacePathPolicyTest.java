@@ -30,6 +30,23 @@ class WorkspacePathPolicyTest {
         assertThat(RepositoryWorkspacePolicy.allowed(path)).isFalse();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"src/main/java/com/brianmehrman/harness/execution/Evaluator.java",
+            "src/main/java/com/brianmehrman/harness/execution/Evaluation.java",
+            "src/main/java/com/brianmehrman/harness/runs/BenchmarkDefinition.java"})
+    void repositoryTasksCanSeeSharedContracts(String path) {
+        assertThat(RepositoryWorkspacePolicy.allowed(path)).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"src/main/java/com/brianmehrman/harness/benchmark/TaskTrackerDefinition.java",
+            "src/main/java/com/brianmehrman/harness/benchmark/TaskTrackerEvaluator.java",
+            "src/test/resources/model/fixtures/native-write-file-response.json",
+            "src/test/resources/execution/fixtures/scripted-task-tracker.json"})
+    void repositoryTasksKeepPrivateCodeAndTestResourcesExcluded(String path) {
+        assertThat(RepositoryWorkspacePolicy.allowed(path)).isFalse();
+    }
+
     @Test void countsUtf8BytesAndRejectsOversizeFiles() {
         assertThat(WorkspacePathPolicy.validateSnapshot(Map.of("README.md", "é"))).isEqualTo(2);
         assertThatIllegalArgumentException().isThrownBy(() -> WorkspacePathPolicy.validateSnapshot(Map.of("README.md", "é".repeat(32769))));

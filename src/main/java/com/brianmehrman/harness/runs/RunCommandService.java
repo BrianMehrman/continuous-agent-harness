@@ -1,6 +1,5 @@
 package com.brianmehrman.harness.runs;
 
-import com.brianmehrman.harness.benchmark.TaskTrackerDefinition;
 import com.brianmehrman.harness.execution.CancelCommand;
 import com.brianmehrman.harness.execution.CommandResult;
 import com.brianmehrman.harness.execution.PausePolicy;
@@ -24,12 +23,12 @@ public class RunCommandService {
     private final TransactionTemplate transactions;
     private final WorkspaceStore workspaces;
     private final RunTermsResolver resolver;
-    private final TaskTrackerDefinition definition;
+    private final BenchmarkDefinition definition;
     private final BlobStore blobs;
     private final JsonMapper json = JsonMapper.builder().build();
 
     public RunCommandService(JdbcTemplate jdbc, PlatformTransactionManager manager,
-            WorkspaceStore workspaces, RunTermsResolver resolver, TaskTrackerDefinition definition,
+            WorkspaceStore workspaces, RunTermsResolver resolver, BenchmarkDefinition definition,
             BlobStore blobs) {
         this.jdbc = Objects.requireNonNull(jdbc);
         this.transactions = new TransactionTemplate(Objects.requireNonNull(manager));

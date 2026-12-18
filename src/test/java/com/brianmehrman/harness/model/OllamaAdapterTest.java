@@ -66,12 +66,6 @@ class OllamaAdapterTest {
         String id = blobs.put("application/vnd.harness.conversation+json", json.getBytes(StandardCharsets.UTF_8));
         return new ModelCall("run-1", "turn-1", 1, "profile-1", id, System.currentTimeMillis() + 10_000);
     }
-    private void serverReply(String fixtureName) {
-        try (var resource = getClass().getResourceAsStream("/model/fixtures/" + fixtureName)) {
-            if (resource == null) throw new IllegalArgumentException("Unknown fixture: " + fixtureName);
-            responses.add(new String(resource.readAllBytes(), StandardCharsets.UTF_8));
-        } catch (java.io.IOException e) { throw new IllegalStateException(e); }
-    }
     private void serverReplyJson(String response) { responses.add(response); }
 
     @Test void requestCarriesOnlyTheCallsToolSet() {
@@ -94,7 +88,9 @@ class OllamaAdapterTest {
     }
 
     @Test void nativeToolRequestIsReturnedWithoutExecution() {
-        serverReply("native-write-file-response.json");
+        serverReplyJson("""
+                {"model":"model-1","message":{"role":"assistant","content":"","tool_calls":[{"id":"call-1","function":{"name":"write_file","arguments":{"path":"README.md","content":"hi"}}}]},"done":true}
+                """);
         ToolCallback sentinel = new ToolCallback() {
             @Override public ToolDefinition getToolDefinition() {
                 return ToolDefinition.builder().name("write_file").description("Write a file")
@@ -126,7 +122,9 @@ class OllamaAdapterTest {
     }
 
     @Test void multipleCallsReceiveUniqueStableIdsAndPriorResultsStayOrdered() {
-        serverReply("multiple-tool-response.json");
+        serverReplyJson("""
+                {"model":"model-1","message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"read_file","arguments":{"path":"README.md"}}},{"function":{"name":"build","arguments":{}}}]},"done":true,"prompt_eval_count":12,"eval_count":3}
+                """);
         var call = requestWithConversation("{\"version\":1,\"messages\":[{\"role\":\"user\",\"content\":\"Inspect\"},{\"role\":\"assistant\",\"content\":\"\",\"toolCalls\":[{\"id\":\"old-1\",\"name\":\"read_file\",\"argumentsJson\":\"{\\\"path\\\":\\\"README.md\\\"}\"},{\"id\":\"old-2\",\"name\":\"build\",\"argumentsJson\":\"{}\"}]},{\"role\":\"tool\",\"id\":\"old-1\",\"name\":\"read_file\",\"content\":\"contents\"},{\"role\":\"tool\",\"id\":\"old-2\",\"name\":\"build\",\"content\":\"ok\"}]}");
         ModelReply reply = new OllamaModelAdapter(blobs, profile()).call(call);
         assertEquals(List.of("turn-1:0", "turn-1:1"), reply.tools().stream().map(ToolRequest::providerCallId).toList());

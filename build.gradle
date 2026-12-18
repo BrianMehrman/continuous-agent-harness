@@ -102,6 +102,8 @@ tasks.named('processResources') {
 tasks.named('processResources') {
     def evaluatorInputs = files(fileTree('src/main/java/com/brianmehrman/harness/benchmark'),
         fileTree('src/main/java/com/brianmehrman/harness/runner'),
+        'src/main/java/com/brianmehrman/harness/execution/Evaluator.java',
+        'src/main/java/com/brianmehrman/harness/execution/Evaluation.java',
         'runner/evaluate-commands.json', 'benchmarks/task-tracker-v1/evaluator-cases.json')
     inputs.files(evaluatorInputs)
     from('benchmarks/task-tracker-v1/evaluator-cases.json') { into 'benchmarks/task-tracker-v1' }
