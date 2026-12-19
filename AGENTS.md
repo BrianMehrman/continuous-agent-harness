@@ -9,6 +9,7 @@ This project is a Java 21 / Spring Boot harness for durable AI coding runs. The 
 - `benchmarks/task-tracker-v1/starter/`: the model-visible, deliberately unimplemented CLI. `REQUIREMENTS.md` is its public behavior contract. Never copy private evaluator fixtures or expected answers into the starter, model prompt, or runner image.
 - `runner/`: trusted image and fixed command manifests. `src/main/resources/db/migration/`: application Flyway migrations. `compose.yaml`, `config/`, and `scripts/`: local services, pinned images, and setup helpers.
 - `docs/specs/`: behavior and security boundaries; `docs/plans/`: delivery order; `docs/development.md`: exact local setup, test commands, and shutdown. ADRs marked **Proposed** are not automatically accepted implementation decisions.
+- Save new milestone specifications in `docs/specs/` and implementation plans in `docs/plans/`. These repository paths override a skill's default `docs/superpowers/` output path; keep existing historical documents reachable until their links are migrated in a separate reviewed change.
 
 ## Status, plans, and evidence
 

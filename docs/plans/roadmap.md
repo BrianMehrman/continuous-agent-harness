@@ -37,7 +37,7 @@ Each milestone ships something usable and adds its own UI slice.
 |---|---|---|---|
 | M1 | Stall detection and pause-at-limit | The coding run detects no-progress loops from recorded facts and pauses at its limits instead of ending; the operator resumes with extra budget or a hint, or stops it. [Spec](../superpowers/specs/2026-10-17-stall-detection-and-pause-design.md) | Paused state, reason and evidence, resume/stop, in-UI notification |
 | M2 | Role profiles and a remote provider | Role = model profile + tools + prompt; a remote API adapter with file-based credentials; per-run cost accounting and a cost hard stop | Role and model per turn; cost so far |
-| M3 | Plan document and mission workflow | Versioned plan with per-step acceptance criteria and budgets; a mission workflow runs one developer step at a time; human gates for spec and plan | Mission graph, plan view, approve/reject at gates |
+| M3 | Plan document and mission workflow | Versioned plan with per-step acceptance criteria and budgets; a mission workflow runs one developer step at a time; human gates for spec and plan ([spec](../specs/2026-12-19-m3-plan-and-mission-design.md), [plan](2026-12-19-m3-plan-and-mission.md)) | Mission graph, plan view, approve/reject at gates |
 | M4 | Project manager and plan reviewer | Plan sizing and splitting into a new version; agent-loop mode with recorded agent approvals; stall escalation from developer to project manager | Mode switch, plan version history, agent decisions |
 | M5 | QA and drift detection | Each step checked against its criteria and allowed files; drift fixed or escalated as a hard stop | Drift findings per step |
 | M6 | Architect | Goal to spec, feeding M3's spec gate | Spec view |
@@ -54,7 +54,8 @@ A sprint is a group of work with no dates. Each sprint file holds its objective,
 | [01](../sprints/01-observable-loop.md) | Durable local coding loop, workspace, runner, evaluator, operator API/CLI, browser console (original Tasks 1–9) | Closed; the Task 10 benchmark pass moved to M7 |
 | [02](../sprints/02-stall-detection-and-pause.md) | M1 stall detection and pause-at-limit | Closed ([PR #28](https://github.com/BrianMehrman/continuous-agent-harness/pull/28)) |
 | [03](../sprints/03-role-profiles-and-remote-provider.md) | M2 role profiles and a remote provider | Closed ([PR #42](https://github.com/BrianMehrman/continuous-agent-harness/pull/42)) |
-| — | M3–M7 | Not yet scoped; each gets a sprint when its spec is written |
+| [04](../sprints/04-plan-and-mission.md) | M3 plan document and mission workflow | Planning; no implementation PR merged |
+| — | M4–M7 | Not yet scoped; each gets a sprint when its spec is written |
 
 ## After M7
 
