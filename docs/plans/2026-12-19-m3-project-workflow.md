@@ -1,6 +1,6 @@
 # M3 Project Workflow Implementation Plan
 
-Status: Draft for owner review, 2026-12-19. Implements the revised [M3 design](../specs/m3-project-workflow.md). No task below is implemented merely because it appears here.
+Status: Approved for implementation, 2026-12-19. Implements the merged [M3 design](../specs/m3-project-workflow.md). No task below is implemented merely because it appears here.
 
 **Goal:** Run a durable, multi-step Project against a frozen repository base. An independent agent reviews the exact spec, plan, and each developer step by default. The operator is called for hard stops. `HUMAN` review mode remains available.
 
@@ -14,7 +14,7 @@ Status: Draft for owner review, 2026-12-19. Implements the revised [M3 design](.
 - Project execution identity binds the captured base, mode, exact spec and plan digests, and frozen reviewer/developer profiles. Reused command or invocation IDs with changed content fail closed.
 - The reviewer has a separate role and context and sees host-selected evidence. It cannot write, run arbitrary commands, alter the plan, claim a host check passed, or claim benchmark acceptance.
 - A developer candidate needs a host-owned `SUCCEEDED`, exit-0, non-uncertain `BUILD` or `TEST` receipt for its **final** snapshot. The host also validates the full step diff against allowed paths. `submit` alone is insufficient.
-- Reviewer `REVISE` can seed a new developer attempt from the candidate; the accepted Project snapshot advances only on valid `APPROVE`. Allow at most three developer attempts per step and one retry for an invalid reviewer verdict.
+- Reviewer `REVISE` can seed a new developer attempt from the candidate; the accepted Project snapshot advances only on valid `APPROVE`. Allow at most three automatic developer attempts per step and one retry for an invalid reviewer verdict. Further attempts require a recorded, bounded operator authorization.
 - Preserve M1/M2 pause, remote-content opt-in, and cost limits for every priced child. No secret or private evaluator fixture enters model, document, snapshot, event, or browser payload.
 - Check migrations `V1`–`V10` and the Flyway journal before creating `V11__create_project_workflow_records.sql`; verify filename and journal tag before committing. Documentation-only edits need link and diff checks.
 
@@ -69,7 +69,7 @@ Use existing abstractions where they satisfy these invariants; record any interf
 ### 6. Developer child intake from snapshot
 
 - [ ] Add optional `ProjectStepTerms` to `RunSpec` compatibly. `ProjectStepIntake.prepare(projectId, planVersion, stepId, attempt, seedSha256)` creates one stable child run/input from a supplied seed, never recapturing local `main`. First attempt uses previous accepted snapshot; correction uses rejected candidate.
-- [ ] Include Project/plan/step/attempt and criteria in child framing. Resolve model cost/opt-in before inserting rows. Insert the pending child `START` command in the shape required by existing run admission.
+- [ ] Include Project/plan/step/attempt and criteria in child framing. Resolve model cost/opt-in before inserting rows. Record the parent-child relationship in PostgreSQL and prepare the child start in the shape required by run admission. Exclude parent-owned starts from standalone dispatch.
 - [ ] Test sequential and correction seeds, idempotent preparation, conflicting seed, cost/opt-in denial, and unchanged standalone intake in `ProjectStepIntakeIT`.
 
 ### 7. Host check and path enforcement
