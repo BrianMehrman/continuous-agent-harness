@@ -1,5 +1,11 @@
 # Project handoff
 
+## M3 Project workflow redesign — 2026-12-19
+
+Lab [PR #7](https://github.com/BrianMehrman/ai-engineering-lab/pull/7) merged the LAB-02 console evidence and LAB-01 recheck. Harness `main` and `origin/main` matched at `5f4b1424b89527cfbaec74740da96e201542fb74` with a clean working tree before M3 work. On local branch `codex/m3-mission-spec`, an initial human-gated design and plan were drafted. Brian then directed a change: call the durable unit **Project** and make independent agent review the default, with operator involvement at hard stops. The revised [M3 design](specs/m3-project-workflow.md), [implementation plan](plans/2026-12-19-m3-project-workflow.md), [Sprint 04](sprints/04-project-workflow.md), and [roadmap](plans/roadmap.md) reflect that direction and await review. No application code changed and no tests or live runs were performed for this redesign.
+
+**Next:** review the revised M3 design and implementation plan, especially reviewer independence, verdict retry, and correction limits, before coding. Consolidate historical `docs/superpowers/` specs and plans into the existing `docs/specs/` and `docs/plans/` in a separate reviewed change, with link checks. M4–M7 remain in the roadmap; the LAB-02 console receipts do not establish a model-edited run or benchmark pass.
+
 ## LAB-02 snapshot checks — post-merge console receipt observed, 2026-12-17
 
 [PR #44](https://github.com/BrianMehrman/continuous-agent-harness/pull/44) merged the LAB-02 implementation into `main` at `6b78b33acba222c5b73e21ea66b5d829f7511a5e`. Local `main` and `origin/main` matched and the working tree was clean before the trial. The implementation moved the shared `Evaluator` and `Evaluation` contracts out of the excluded benchmark package, added `runs.BenchmarkDefinition`, and kept private benchmark code and test resources outside imported repository snapshots. See the [LAB-02 plan and pre-merge verification record](superpowers/plans/2026-12-14-repository-snapshot-checks.md#verification-record--2026-12-15) for the filtered source, evaluator digest, resource-budget investigation, and earlier test results. Repository checks now have 2 GiB memory and 512 processes; benchmark and evaluator containers retain 1 GiB and 128 processes.
