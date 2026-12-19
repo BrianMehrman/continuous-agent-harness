@@ -136,8 +136,8 @@ class ProjectStoreIT {
         String blob = blobs.put("application/json", "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         for (int version : List.of(1, 2)) {
             jdbc.update("insert into project_review_invocation(invocation_id,project_id,gate,gate_version," +
-                            "retry,input_sha256,request_blob_id,profile_revision,status) " +
-                            "values (?,?,'SPEC',?,0,?, ?,?,'RECORDED')",
+                            "retry,input_sha256,request_blob_id,profile_revision,status,ended_at) " +
+                            "values (?,?,'SPEC',?,0,?, ?,?,'RECORDED',now())",
                     one + "-spec-" + version, one, version, revised.specSha256(), blob, profile);
         }
         assertThatThrownBy(() -> jdbc.update("insert into project_review_verdict(" +
