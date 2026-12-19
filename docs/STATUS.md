@@ -8,7 +8,9 @@ Task 2 is implemented locally on that branch: immutable spec/plan versions, a ca
 
 Task 3 is implemented locally after Task 2: a read-only `reviewer` role, artifact-specific review requests with bounded digest-checked evidence content, and strict verdict parsing bound to the exact request and cited criteria. An independent review found missing evidence content and direct-construction binding gaps. Regression assertions reproduced those gaps, and on 2026-12-19 Java 21 `./gradlew test --tests 'com.brianmehrman.harness.project.ReviewContractTest' --offline` passed after correction (3 tests, 0 failures). The host-owned final-snapshot check gate belongs to Task 7 and is not established by this contract alone.
 
-**Next:** implement Task 4's durable reviewer invocation and bounded verdict retry. Keep the local PostgreSQL service only while integration work needs it, then stop the task-owned Compose services without removing the database volume.
+Task 4 is implemented locally: reviewer request/response/profile/cost receipts are durable, recorded approvals replay without another model call, malformed recorded verdicts get one retry, and uncertain provider outcomes stop for operator investigation without another automatic call. The independent review identified unsafe retry on verdict-storage failure, unresolved uncertain calls, concurrent cost admission, and mutable reviewer role context. The fixes separate parsing from persistence, reserve worst-case cost under a Project row lock, and freeze the role JSON/digest before review. On 2026-12-19, Java 21 `./gradlew integrationTest --tests 'com.brianmehrman.harness.project.ProjectReviewerIT' --offline` passed (5 tests, 0 failures). Flyway recorded the purpose-named V13 and V14 migrations. Runtime parent-workflow invocation is still future Task 8 work.
+
+**Next:** implement Task 5's exact-digest document gates and durable Project commands. Keep the local PostgreSQL service only while integration work needs it, then stop the task-owned Compose services without removing the database volume.
 
 ## M3 first implementation slice — 2026-12-19
 

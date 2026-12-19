@@ -1,6 +1,7 @@
 package com.brianmehrman.harness.project;
 
 import com.brianmehrman.harness.model.ProfileRevisionStore;
+import com.brianmehrman.harness.execution.AgentRoleCatalog;
 import com.brianmehrman.harness.runs.RepositorySourceImporter;
 import com.brianmehrman.harness.workspace.SnapshotHasher;
 import java.util.List;
@@ -48,16 +49,18 @@ public class ProjectStore {
     private final TransactionTemplate transactions;
     private final RepositorySourceImporter importer;
     private final ProfileRevisionStore profiles;
+    private final AgentRoleCatalog roles;
     private final ProjectPlanCodec codec = new ProjectPlanCodec();
     private final JsonMapper json = JsonMapper.builder().build();
 
     public ProjectStore(JdbcTemplate jdbc, PlatformTransactionManager manager,
-            RepositorySourceImporter importer, ProfileRevisionStore profiles) {
+            RepositorySourceImporter importer, ProfileRevisionStore profiles, AgentRoleCatalog roles) {
         this.jdbc = Objects.requireNonNull(jdbc);
         this.transactions = new TransactionTemplate(Objects.requireNonNull(manager));
         this.transactions.setTimeout(20);
         this.importer = Objects.requireNonNull(importer);
         this.profiles = Objects.requireNonNull(profiles);
+        this.roles = Objects.requireNonNull(roles);
     }
 
     public Detail createDraft(CreateDraft request) {
@@ -146,15 +149,19 @@ public class ProjectStore {
         Objects.requireNonNull(terms);
         validateRoleTerms(terms.developer());
         validateRoleTerms(terms.reviewer());
+        String roleJson = roles.get("reviewer").canonicalJson();
+        String roleSha = SnapshotHasher.content(roleJson);
         return transactions.execute(tx -> {
             Detail current = lockedDraft(projectId, expectedVersion);
             if (!current.planEligible()) throw new IllegalArgumentException("Plan must match current spec");
-            jdbc.update("update project_record set terms_json=?::jsonb,frozen_at=now()," +
+            jdbc.update("update project_record set terms_json=?::jsonb,reviewer_role_json=?," +
+                            "reviewer_role_sha256=?,frozen_at=now()," +
                             "version=version+1,updated_at=now() where project_id=?",
-                    json.writeValueAsString(terms), projectId);
+                    json.writeValueAsString(terms), roleJson, roleSha, projectId);
             appendEvent(projectId, "TERMS_FROZEN", json.writeValueAsString(
                     java.util.Map.of("developerProfile", terms.developer().profileRevision(),
-                            "reviewerProfile", terms.reviewer().profileRevision())));
+                            "reviewerProfile", terms.reviewer().profileRevision(),
+                            "reviewerRoleSha256", roleSha)));
             return detail(projectId);
         });
     }
