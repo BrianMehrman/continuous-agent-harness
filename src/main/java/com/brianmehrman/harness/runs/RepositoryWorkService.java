@@ -94,15 +94,16 @@ public class RepositoryWorkService {
                 "from repository_work_item w " +
                 "join run_projection p on p.run_id=w.run_id join run_request r on r.run_id=w.run_id " +
                 "join run_command c on c.command_id=r.command_id " +
-                "left join run_admission a on a.run_id=w.run_id ";
+                "left join run_admission a on a.run_id=w.run_id " +
+                "where not exists (select 1 from project_step_attempt child where child.run_id=w.run_id) and ";
         RowMapper<WorkSummary> mapper = (rs, index) -> new WorkSummary(rs.getString(1), rs.getString(2), rs.getString(3),
                         rs.getString(4), rs.getString(5), rs.getLong(6),
                         rs.getBoolean(7) ? "DELIVERED" : "ACCEPTED", rs.getTimestamp(8).toInstant().toString(),
                         rs.getTimestamp(9).toInstant().toString(),
                         rs.getTimestamp(10) == null ? null : rs.getTimestamp(10).toInstant().toString(), 0);
         List<WorkSummary> rows = new ArrayList<>(jdbc.query(select +
-                "where p.status in ('QUEUED','PAUSED') or a.run_id is not null order by w.created_at,w.run_id", mapper));
-        rows.addAll(jdbc.query(select + "where p.status not in ('QUEUED','PAUSED') and a.run_id is null " +
+                "(p.status in ('QUEUED','PAUSED') or a.run_id is not null) order by w.created_at,w.run_id", mapper));
+        rows.addAll(jdbc.query(select + "p.status not in ('QUEUED','PAUSED') and a.run_id is null " +
                 "order by w.created_at desc,w.run_id desc limit 100", mapper));
         String activeId = jdbc.queryForList("select run_id from run_admission where slot_id=1", String.class)
                 .stream().findFirst().orElse(null);
@@ -231,6 +232,9 @@ public class RepositoryWorkService {
 
     public WorkAccepted cancel(String runId, String commandId, long expectedVersion) {
         if (commandId == null || commandId.isBlank()) throw new IllegalArgumentException("Command ID is required");
+        if (jdbc.queryForObject("select count(*) from project_step_attempt where run_id=?",
+                Integer.class, runId) != 0)
+            throw new IllegalArgumentException("Parent-owned Project child cannot be cancelled as standalone work");
         String payload = json.writeValueAsString(Map.of("commandId", commandId, "expectedVersion", expectedVersion));
         String digest = SnapshotHasher.content("work-cancel-v1\n" + runId + "\n" + payload);
         return transactions.execute(tx -> {

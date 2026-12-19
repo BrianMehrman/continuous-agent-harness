@@ -85,11 +85,13 @@ public class RunCommandService {
 
     public CommandResult cancel(String runId, CancelCommand command) {
         Objects.requireNonNull(command);
+        rejectParentOwned(runId);
         return control(runId, "CANCEL", command.commandId(), command);
     }
 
     public CommandResult resume(String runId, ResumeCommand command) {
         Objects.requireNonNull(command);
+        rejectParentOwned(runId);
         if (!exists(command.commandId())) {
             requirePaused(runId);
             RunSpec spec = json.readValue(jdbc.queryForObject("select spec_json::text from run_request where run_id=?",
@@ -143,6 +145,7 @@ public class RunCommandService {
 
     public CommandResult stop(String runId, StopCommand command) {
         Objects.requireNonNull(command);
+        rejectParentOwned(runId);
         if (!exists(command.commandId())) requirePaused(runId);
         return control(runId, "STOP", command.commandId(), command);
     }
@@ -150,6 +153,12 @@ public class RunCommandService {
     private boolean exists(String commandId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from run_command where command_id=?)",
                 Boolean.class, commandId));
+    }
+
+    private void rejectParentOwned(String runId) {
+        if (jdbc.queryForObject("select count(*) from project_step_attempt where run_id=?",
+                Integer.class, runId) != 0)
+            throw new IllegalArgumentException("Parent-owned Project child requires a Project command");
     }
 
     private String pauseReason(String runId) {
