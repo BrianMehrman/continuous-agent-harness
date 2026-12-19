@@ -1,5 +1,13 @@
 # Project handoff
 
+## M3 integrated implementation branch — 2026-12-19
+
+[PR #47](https://github.com/BrianMehrman/continuous-agent-harness/pull/47) merged Task 1 at `205e37a`. Local `main` and `origin/main` matched that commit before creating `codex/m3-project-workflow`. Brian asked to bundle the remaining M3 implementation into one PR to reduce runner use. Continue the plan's focused checks and independent review between tasks; do not mark the remaining Sprint 04 packages done until the integration PR merges.
+
+Task 2 is implemented locally on that branch: immutable spec/plan versions, a captured base and seed snapshot, default `AGENT` mode, frozen developer/reviewer profile and cost terms, contiguous events, and rebuildable Project projection tables. The independent review found four gaps in review gate uniqueness, concurrent creation, profile validation, and cross-Project references. Regression tests reproduced them; `V12__enforce_project_review_identity.sql` fixes the schema gaps after the already applied, purpose-named V11 migration. On 2026-12-19, Java 21 `./gradlew integrationTest --tests 'com.brianmehrman.harness.project.ProjectStoreIT' --offline` passed (5 tests, 0 failures) with local PostgreSQL. The Flyway journal recorded V11 and V12 in order. `./gradlew test --offline` passed before the review fixes; rerun broader checks on a later integrated head. No Temporal workflow, reviewer invocation, API, browser, or live model behavior is yet implemented by this branch.
+
+**Next:** implement Task 3's separate reviewer role and digest-bound verdict contract. Keep the local PostgreSQL service only while integration work needs it, then stop the task-owned Compose services without removing the database volume.
+
 ## M3 first implementation slice — 2026-12-19
 
 The M3 design merged in [PR #46](https://github.com/BrianMehrman/continuous-agent-harness/pull/46) at `54292f1`. The owner confirmed escalation after three automatic rejections, with explicit bounded authorization required for further attempts. On local branch `codex/m3-task1-plan-paths`, Task 1 adds canonical plan encoding, SHA-256 digests, step path validation, and focused tests. An independent agent reviewed the slice and identified three contract gaps: JSON scalar coercion, `.` path normalization, and directory allowlists with no writable descendants. Regression cases reproduced the gaps and passed after correction. The branch awaits PR integration; Sprint 04 package 1 remains open.
