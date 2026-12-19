@@ -73,9 +73,9 @@
 
 **Interfaces:** Consumes the merged harness `main`, existing repository intake limited to local `main`, and host-owned check receipts.
 
-- [ ] **Step 1: Confirm the PR merged and update the primary checkout to the new `main`.** Verify both local and remote commits and preserve unrelated changes.
-- [ ] **Step 2: Run a bounded repository task from the console against local `main`.** Use an approved model/profile and limits if a live call is needed; no live run is authorized by this plan alone. Request that authorization only after the pre-merge work and exact trial conditions are ready.
-- [ ] **Step 3: Inspect the console's actual `BUILD` or `TEST` receipt.** Require `SUCCEEDED`, exit 0, the expected snapshot digest, and a visible check event; Ready for review alone does not count.
+- [x] **Step 1: Confirm the PR merged and update the primary checkout to the new `main`.** Verify both local and remote commits and preserve unrelated changes.
+- [x] **Step 2: Run a bounded repository task from the console against local `main`.** Use an approved model/profile and limits if a live call is needed; no live run is authorized by this plan alone. Request that authorization only after the pre-merge work and exact trial conditions are ready.
+- [x] **Step 3: Inspect the console's actual `BUILD` or `TEST` receipt.** Require `SUCCEEDED`, exit 0, the expected snapshot digest, and a visible check event; Ready for review alone does not count.
 - [ ] **Step 4: Create a focused follow-up branch and record command, date, commits, profile, limits, receipt, and remaining uncertainty in `docs/STATUS.md`; integrate that handoff through a PR.** Only then mark the LAB-02 console demonstration complete and proceed to the M3 spec. Recheck and repair the LAB-01 source links in a separate lab branch and PR.
 
 ## Verification record — 2026-12-15
