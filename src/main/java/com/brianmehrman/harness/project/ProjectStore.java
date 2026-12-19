@@ -112,13 +112,15 @@ public class ProjectStore {
         if (!text(markdown)) throw new IllegalArgumentException("Spec is required");
         String digest = SnapshotHasher.content(markdown);
         return transactions.execute(tx -> {
-            lockedDraft(projectId, expectedVersion);
+            Detail current = lockedForRevision(projectId, expectedVersion);
             int version = jdbc.queryForObject("select spec_version from project_record where project_id=?",
                     Integer.class, projectId) + 1;
             jdbc.update("insert into project_spec_version(project_id,version,sha256,content) values (?,?,?,?)",
                     projectId, version, digest, markdown);
             jdbc.update("update project_record set spec_version=?,version=version+1,updated_at=now() where project_id=?",
                     version, projectId);
+            if (current.frozen()) jdbc.update("update project_projection set status='WAITING_FOR_SPEC_REVIEW'," +
+                    "spec_approved_sha256=null,plan_approved_sha256=null where project_id=?", projectId);
             appendEvent(projectId, "SPEC_REVISED", json.writeValueAsString(
                     java.util.Map.of("version", version, "sha256", digest)));
             return detail(projectId);
@@ -131,7 +133,7 @@ public class ProjectStore {
         String canonical = codec.encode(plan);
         String digest = codec.digest(plan);
         return transactions.execute(tx -> {
-            Detail current = lockedDraft(projectId, expectedVersion);
+            Detail current = lockedForRevision(projectId, expectedVersion);
             if (!plan.specSha256().equals(current.specSha256()) ||
                     plan.version() != current.planVersion() + 1)
                 throw new IllegalArgumentException("Plan version or spec digest is stale");
@@ -139,6 +141,10 @@ public class ProjectStore {
                             "values (?,?,?,?,?)", projectId, plan.version(), plan.specSha256(), digest, canonical);
             jdbc.update("update project_record set plan_version=?,version=version+1,updated_at=now() where project_id=?",
                     plan.version(), projectId);
+            if (current.frozen()) jdbc.update("update project_projection set " +
+                    "status=case when spec_approved_sha256=? then 'WAITING_FOR_PLAN_REVIEW' " +
+                    "else 'WAITING_FOR_SPEC_REVIEW' end,plan_approved_sha256=null where project_id=?",
+                    current.specSha256(), projectId);
             appendEvent(projectId, "PLAN_REVISED", json.writeValueAsString(
                     java.util.Map.of("version", plan.version(), "sha256", digest)));
             return detail(projectId);
@@ -158,6 +164,8 @@ public class ProjectStore {
                             "reviewer_role_sha256=?,frozen_at=now()," +
                             "version=version+1,updated_at=now() where project_id=?",
                     json.writeValueAsString(terms), roleJson, roleSha, projectId);
+            jdbc.update("update project_projection set status='WAITING_FOR_SPEC_REVIEW' where project_id=?",
+                    projectId);
             appendEvent(projectId, "TERMS_FROZEN", json.writeValueAsString(
                     java.util.Map.of("developerProfile", terms.developer().profileRevision(),
                             "reviewerProfile", terms.reviewer().profileRevision(),
@@ -223,11 +231,24 @@ public class ProjectStore {
     }
 
     private Detail lockedDraft(String projectId, long expectedVersion) {
+        Detail current = lockedVersion(projectId, expectedVersion);
+        if (current.frozen()) throw new IllegalArgumentException("Project terms are frozen");
+        return current;
+    }
+
+    private Detail lockedForRevision(String projectId, long expectedVersion) {
+        Detail current = lockedVersion(projectId, expectedVersion);
+        if (current.frozen() && !"NEEDS_OPERATOR".equals(current.status()))
+            throw new IllegalArgumentException("Project is not awaiting operator revision");
+        return current;
+    }
+
+    private Detail lockedVersion(String projectId, long expectedVersion) {
         var rows = jdbc.query("select version,frozen_at from project_record where project_id=? for update",
                 (rs,n) -> new Object[]{rs.getLong(1),rs.getTimestamp(2)}, projectId);
         if (rows.isEmpty()) throw new IllegalArgumentException("Unknown Project");
-        if ((long)rows.getFirst()[0] != expectedVersion || rows.getFirst()[1] != null)
-            throw new IllegalArgumentException("Project draft version is stale or frozen");
+        if ((long)rows.getFirst()[0] != expectedVersion)
+            throw new IllegalArgumentException("Project version is stale");
         return detail(projectId);
     }
 
