@@ -6,7 +6,9 @@
 
 Task 2 is implemented locally on that branch: immutable spec/plan versions, a captured base and seed snapshot, default `AGENT` mode, frozen developer/reviewer profile and cost terms, contiguous events, and rebuildable Project projection tables. The independent review found four gaps in review gate uniqueness, concurrent creation, profile validation, and cross-Project references. Regression tests reproduced them; `V12__enforce_project_review_identity.sql` fixes the schema gaps after the already applied, purpose-named V11 migration. On 2026-12-19, Java 21 `./gradlew integrationTest --tests 'com.brianmehrman.harness.project.ProjectStoreIT' --offline` passed (5 tests, 0 failures) with local PostgreSQL. The Flyway journal recorded V11 and V12 in order. `./gradlew test --offline` passed before the review fixes; rerun broader checks on a later integrated head. No Temporal workflow, reviewer invocation, API, browser, or live model behavior is yet implemented by this branch.
 
-**Next:** implement Task 3's separate reviewer role and digest-bound verdict contract. Keep the local PostgreSQL service only while integration work needs it, then stop the task-owned Compose services without removing the database volume.
+Task 3 is implemented locally after Task 2: a read-only `reviewer` role, artifact-specific review requests with bounded digest-checked evidence content, and strict verdict parsing bound to the exact request and cited criteria. An independent review found missing evidence content and direct-construction binding gaps. Regression assertions reproduced those gaps, and on 2026-12-19 Java 21 `./gradlew test --tests 'com.brianmehrman.harness.project.ReviewContractTest' --offline` passed after correction (3 tests, 0 failures). The host-owned final-snapshot check gate belongs to Task 7 and is not established by this contract alone.
+
+**Next:** implement Task 4's durable reviewer invocation and bounded verdict retry. Keep the local PostgreSQL service only while integration work needs it, then stop the task-owned Compose services without removing the database volume.
 
 ## M3 first implementation slice — 2026-12-19
 
