@@ -152,9 +152,7 @@ public class ProjectStore {
     }
 
     public Detail freezeTerms(String projectId, long expectedVersion, ProjectTerms terms) {
-        Objects.requireNonNull(terms);
-        validateRoleTerms(terms.developer());
-        validateRoleTerms(terms.reviewer());
+        validateTerms(terms);
         String roleJson = roles.get("reviewer").canonicalJson();
         String roleSha = SnapshotHasher.content(roleJson);
         return transactions.execute(tx -> {
@@ -172,6 +170,12 @@ public class ProjectStore {
                             "reviewerRoleSha256", roleSha)));
             return detail(projectId);
         });
+    }
+
+    public void validateTerms(ProjectTerms terms) {
+        Objects.requireNonNull(terms);
+        validateRoleTerms(terms.developer());
+        validateRoleTerms(terms.reviewer());
     }
 
     private void validateRoleTerms(RoleTerms terms) {
@@ -238,9 +242,24 @@ public class ProjectStore {
 
     private Detail lockedForRevision(String projectId, long expectedVersion) {
         Detail current = lockedVersion(projectId, expectedVersion);
-        if (current.frozen() && !"NEEDS_OPERATOR".equals(current.status()))
-            throw new IllegalArgumentException("Project is not awaiting operator revision");
+        requireRevisionEligible(current);
         return current;
+    }
+
+    void requireRevisionEligible(Detail current) {
+        if (!current.frozen()) return;
+        if (!"NEEDS_OPERATOR".equals(current.status()))
+            throw new IllegalArgumentException("Project is not awaiting operator revision");
+        Boolean active = jdbc.queryForObject("select exists(select 1 from project_step_attempt " +
+                "where project_id=? and status in ('STARTING','STARTED','STOPPING'))",
+                Boolean.class, current.projectId());
+        if (Boolean.TRUE.equals(active))
+            throw new IllegalArgumentException("Active Project child requires reconciliation");
+        String reason = jdbc.queryForObject("select needs_operator_reason from project_projection " +
+                "where project_id=?", String.class, current.projectId());
+        if (reason != null && (reason.startsWith("STOP_CHILD_") ||
+                "PARENT_ACTIVITY_FAILED".equals(reason)))
+            throw new IllegalArgumentException("Unresolved child stop requires reconciliation");
     }
 
     private Detail lockedVersion(String projectId, long expectedVersion) {

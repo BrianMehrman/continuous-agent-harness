@@ -287,7 +287,36 @@ class ProjectWorkflowIT {
                 "continue-" + unresolved.projectId(), unresolved.projectId(),
                 unresolved.version(), "Investigate the child", 1)))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> commands.reviseSpec(new ProjectCommandService.SpecRevision(
+                "revise-" + unresolved.projectId(), unresolved.projectId(),
+                unresolved.version(), "# New spec while child is unresolved\n")))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThat(projects.detail(project.projectId()).status()).isEqualTo("NEEDS_OPERATOR");
+        assertThat(jdbc.queryForObject("select status from project_step_attempt where run_id=?",
+                String.class, child)).isEqualTo("STARTED");
+    }
+
+    @Test void unknownChildOutcomeCannotBeClearedByDocumentRevision() {
+        var project = create(ProjectStore.Mode.HUMAN);
+        var gateway = new FakeGateway();
+        var activities = activities(gateway, false);
+        var spec = commands.decideDocument(new ProjectCommandService.DocumentDecision(
+                "spec-" + project.projectId(), project.projectId(), project.version(),
+                ReviewRequest.Gate.SPEC, project.specSha256(), ReviewVerdict.Decision.APPROVE, null));
+        commands.decideDocument(new ProjectCommandService.DocumentDecision(
+                "plan-" + project.projectId(), project.projectId(), spec.version(),
+                ReviewRequest.Gate.PLAN, spec.planSha256(), ReviewVerdict.Decision.APPROVE, null));
+        activities.advance(project.projectId());
+        String child = attempt(project.projectId(), "first", 1);
+        activities.advance(project.projectId());
+        assertThat(activities.fail(project.projectId(), "CHILD_OUTCOME_UNKNOWN"))
+                .isEqualTo("NEEDS_OPERATOR");
+        var unresolved = projects.detail(project.projectId());
+        assertThatThrownBy(() -> commands.reviseSpec(new ProjectCommandService.SpecRevision(
+                "revise-" + unresolved.projectId(), unresolved.projectId(),
+                unresolved.version(), "# New spec\n")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Active Project child");
         assertThat(jdbc.queryForObject("select status from project_step_attempt where run_id=?",
                 String.class, child)).isEqualTo("STARTED");
     }

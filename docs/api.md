@@ -84,3 +84,33 @@ The role defaults to `developer`. If `profileRevision` is omitted, configure `ha
 Run and work detail include the frozen `role` and `model`, plus `cost` with `spentMicros`, `estimatedMicros`, `effectiveLimitMicros`, `limitMicros`, and `bufferPercent`. `cost` is null for a free profile without a limit. A priced run pauses with reason `COST_LIMIT` before its next model call could exceed the effective limit; resume it with enough `extraCostMicros` to cover that call. The CLI accepts dollar amounts with up to six decimal places and converts them to integer micros. The CLI and console show amounts exactly, with at least two and up to six decimals, for example `$0.002759`. The console shows the remote opt-in and cost fields for a remote model, cost in run detail, and an extra budget field for a cost pause.
 
 The default limits are encoded in `scripts/harness.py`. Supply `--limits limits.json` to start with all ten explicit bounds. `events --follow` resumes from its last printed sequence after a transient connection failure or temporary `5xx` response. The CLI's `--url` option accepts only a loopback HTTP origin.
+
+## M3 Projects
+
+Projects are separate from standalone runs and repository work. Supply a Markdown spec and a complete version 1 plan JSON file whose `projectId` and `specSha256` match the Project and exact spec bytes. Creation defaults to independent `AGENT` review; pass `--mode HUMAN` to make the operator decide each document and step gate. Creation saves a draft. Freeze the developer and reviewer profile terms to begin review and execution. A frozen Project has one stable Temporal parent workflow ID; the API retries parent startup after an interruption. `projection.parentStarted` reports when Temporal acknowledged that stable parent start.
+
+```sh
+python3 scripts/harness.py project-create PROJECT_ID --goal "Change README" --spec spec.md --plan plan.json --command-id create-1
+python3 scripts/harness.py project-freeze PROJECT_ID --expected-version VERSION --terms terms.json --command-id freeze-1
+python3 scripts/harness.py project-status PROJECT_ID
+python3 scripts/harness.py project-events PROJECT_ID --after 0 --follow
+```
+
+`terms.json` has `developer` and `reviewer` objects, each with `profileRevision`, `allowRemote`, `costLimitMicros` (required for a priced profile), and `costBufferPercent`. Profile revisions are saved IDs, not credentials. Read the current `project.version` and exact `specSha256`, `planSha256`, or attempt `candidateSha256` from Project detail before a command. Keep the same command ID and payload when retrying a command after a lost response.
+
+| Method and path | Purpose |
+|---|---|
+| `POST /api/projects` | Create a draft with `{projectId, commandId, goal, specMarkdown, plan, mode?}`; mode defaults to `AGENT`. |
+| `GET /api/projects/{id}` | Return Project state, all spec and plan versions, accepted snapshot, ordered attempts, reviewer identity and verdicts, diff and host check receipt references. |
+| `GET /api/projects/{id}/events?after=N` | Return at most 200 ordered durable events after sequence `N`. |
+| `GET /api/projects/{id}/diffs/{digest}` | Download a diff linked to one of this Project's attempts; an unrelated digest returns `404`. |
+| `POST /api/projects/{id}/freeze` | Freeze `{commandId, expectedVersion, terms}` and schedule the Temporal parent. |
+| `POST /api/projects/{id}/spec` | Revise `{commandId, expectedVersion, specMarkdown}` in draft or operator stop. |
+| `POST /api/projects/{id}/plan` | Revise `{commandId, expectedVersion, plan}` with the next plan version and current spec digest. |
+| `POST /api/projects/{id}/document-decision` | In `HUMAN` mode, decide `{commandId, expectedVersion, gate, digest, decision, reason?}` for exact `SPEC` or `PLAN` digest. `REVISE` requires a reason. |
+| `POST /api/projects/{id}/step-decision` | In `HUMAN` mode, decide `{commandId, expectedVersion, planVersion, stepId, attempt, candidateSha256, decision, reason?}`. `REVISE` requires a reason. |
+| `POST /api/projects/{id}/continue` | After three rejected developer attempts, authorize `{commandId, expectedVersion, guidance, maxAttempts}` where `maxAttempts` is 1–3. An unresolved child stop cannot be cleared this way. |
+| `POST /api/projects/{id}/resume-child` | For a `PAUSED` Project child, accept `{commandId, expectedVersion, runId, expectedRunVersion, extraTurns?, extraToolCalls?, extraMinutes?, extraCostMicros?, hint?}`. The parent delivers the child resume. |
+| `POST /api/projects/{id}/stop` | Request `{commandId, expectedVersion}`; the parent waits for terminal child acknowledgment. |
+
+The matching CLI commands are `project-revise-spec --spec FILE`, `project-revise-plan --plan FILE`, `project-review-document`, `project-review-step`, `project-continue`, `project-resume-child`, `project-stop`, and `project-diff DIGEST --output FILE`. Each accepts `--expected-version` and optional `--command-id`; the review commands require the exact digest and decision. Use `python3 scripts/harness.py COMMAND --help` for their flags. A stale version, reused command ID with different input, or ineligible state returns `409`; malformed input returns `400`; an unknown Project returns `404`. Agent-mode decisions are recorded for inspection and do not require an operator click. `READY_FOR_REVIEW` means the candidate and review chain are available; it is not benchmark acceptance or an automatic application to the live repository.

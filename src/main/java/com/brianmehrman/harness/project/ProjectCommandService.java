@@ -31,6 +31,33 @@ public class ProjectCommandService {
         public Stop { basic(commandId, projectId, expectedVersion); }
     }
 
+    public record Freeze(String commandId, String projectId, long expectedVersion,
+            ProjectStore.ProjectTerms terms) {
+        public Freeze {
+            basic(commandId, projectId, expectedVersion);
+            Objects.requireNonNull(terms);
+        }
+    }
+
+    public record SpecRevision(String commandId, String projectId, long expectedVersion,
+            String markdown) {
+        public SpecRevision {
+            basic(commandId, projectId, expectedVersion);
+            if (markdown == null || markdown.isBlank() || markdown.length() > 16_000)
+                throw new IllegalArgumentException("Invalid Project spec revision");
+        }
+    }
+
+    public record PlanRevision(String commandId, String projectId, long expectedVersion,
+            ProjectPlan plan) {
+        public PlanRevision {
+            basic(commandId, projectId, expectedVersion);
+            Objects.requireNonNull(plan);
+            if (!projectId.equals(plan.projectId()))
+                throw new IllegalArgumentException("Plan belongs to another Project");
+        }
+    }
+
     public record StepDecision(String commandId, String projectId, long expectedVersion,
             int planVersion, String stepId, int attempt, String candidateSha256,
             ReviewVerdict.Decision decision, String reason) {
@@ -137,6 +164,26 @@ public class ProjectCommandService {
         return dispatchers.getObject().deliver(command.commandId());
     }
 
+    public ProjectStore.Detail freeze(Freeze command) {
+        store.validateTerms(command.terms());
+        acceptSimple(command.commandId(), command.projectId(), command.expectedVersion(),
+                "FREEZE", json.writeValueAsString(command), false);
+        return dispatchers.getObject().deliver(command.commandId());
+    }
+
+    public ProjectStore.Detail reviseSpec(SpecRevision command) {
+        acceptSimple(command.commandId(), command.projectId(), command.expectedVersion(),
+                "REVISE_SPEC", json.writeValueAsString(command), false);
+        return dispatchers.getObject().deliver(command.commandId());
+    }
+
+    public ProjectStore.Detail revisePlan(PlanRevision command) {
+        new ProjectPlanCodec().encode(command.plan());
+        acceptSimple(command.commandId(), command.projectId(), command.expectedVersion(),
+                "REVISE_PLAN", json.writeValueAsString(command), false);
+        return dispatchers.getObject().deliver(command.commandId());
+    }
+
     public ProjectStore.Detail decideStep(StepDecision command) {
         acceptStep(command);
         return dispatchers.getObject().deliver(command.commandId());
@@ -214,6 +261,18 @@ public class ProjectCommandService {
             if (current.version() != version || needsOperator &&
                     !"NEEDS_OPERATOR".equals(current.status()))
                 throw new IllegalArgumentException("Project command is stale or ineligible");
+            if ("FREEZE".equals(kind) && (current.frozen() || !current.planEligible()) ||
+                    ("REVISE_SPEC".equals(kind) || "REVISE_PLAN".equals(kind)) &&
+                    current.frozen() && !"NEEDS_OPERATOR".equals(current.status()))
+                throw new IllegalArgumentException("Project document command is ineligible");
+            if ("REVISE_SPEC".equals(kind) || "REVISE_PLAN".equals(kind))
+                store.requireRevisionEligible(current);
+            if ("REVISE_PLAN".equals(kind)) {
+                PlanRevision revision = json.readValue(payload, PlanRevision.class);
+                if (revision.plan().version() != current.planVersion() + 1 ||
+                        !revision.plan().specSha256().equals(current.specSha256()))
+                    throw new IllegalArgumentException("Plan version or spec digest is stale");
+            }
             if ("CONTINUE".equals(kind)) requireRejectedAttemptStop(projectId);
             insert(commandId, projectId, kind, version, inputSha, payload);
             return null;
@@ -239,6 +298,18 @@ public class ProjectCommandService {
             String kind = (String)row[0];
             String payload = (String)row[2];
             switch (kind) {
+                case "FREEZE" -> {
+                    Freeze freeze = json.readValue(payload, Freeze.class);
+                    store.freezeTerms(projectId, current.version(), freeze.terms());
+                }
+                case "REVISE_SPEC" -> {
+                    SpecRevision revision = json.readValue(payload, SpecRevision.class);
+                    store.replaceSpec(projectId, current.version(), revision.markdown());
+                }
+                case "REVISE_PLAN" -> {
+                    PlanRevision revision = json.readValue(payload, PlanRevision.class);
+                    store.replacePlan(projectId, current.version(), revision.plan());
+                }
                 case "HUMAN_SPEC", "HUMAN_PLAN" -> {
                     DocumentDecision decision = json.readValue(payload, DocumentDecision.class);
                     if (current.mode() != ProjectStore.Mode.HUMAN)
