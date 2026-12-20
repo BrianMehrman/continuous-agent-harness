@@ -10,10 +10,17 @@ import com.brianmehrman.harness.model.Prices;
 import com.brianmehrman.harness.model.ProfileRevisionStore;
 import com.brianmehrman.harness.runs.CommandDispatcher;
 import com.brianmehrman.harness.runs.RepositoryWorkService;
+import com.brianmehrman.harness.runs.ReviewArtifactService;
+import com.brianmehrman.harness.runs.BlobStore;
+import com.brianmehrman.harness.workspace.SnapshotRef;
 import com.brianmehrman.harness.runs.RunCommandService;
 import com.brianmehrman.harness.execution.CancelCommand;
 import com.brianmehrman.harness.execution.ResumeCommand;
 import com.brianmehrman.harness.execution.StopCommand;
+import com.brianmehrman.harness.execution.ToolRouter;
+import com.brianmehrman.harness.execution.ToolInvocation;
+import com.brianmehrman.harness.model.ToolRequest;
+import com.brianmehrman.harness.workspace.WorkspaceStore;
 import com.brianmehrman.harness.runs.WorkflowGateway;
 import com.brianmehrman.harness.workspace.SnapshotHasher;
 import java.util.List;
@@ -37,6 +44,9 @@ class ProjectStepIntakeIT {
     @Autowired ProjectStepIntake intake;
     @Autowired RepositoryWorkService work;
     @Autowired RunCommandService runCommands;
+    @Autowired ReviewArtifactService reviews;
+    @Autowired BlobStore blobs;
+    @Autowired WorkspaceStore workspaces;
     @Autowired ProfileRevisionStore profiles;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
@@ -133,6 +143,10 @@ class ProjectStepIntakeIT {
         var correction = intake.prepare(project.projectId(), 1, "first", 2, candidate);
         assertThat(correction.runId()).isNotEqualTo(first.runId());
         assertThat(correction.seedSha256()).isEqualTo(candidate);
+        var accumulated = reviews.packageUnsubmitted(correction.runId(), new SnapshotRef(candidate));
+        assertThat(accumulated.seedSha256()).isEqualTo(project.seedSha256());
+        assertThat(new String(blobs.get(accumulated.diffBlobId()),
+                java.nio.charset.StandardCharsets.UTF_8)).contains("# Candidate " + project.projectId());
         jdbc.update("update project_step_attempt set candidate_sha256=?,status='APPROVED' where run_id=?",
                 candidate, correction.runId());
         jdbc.update("update project_record set accepted_sha256=? where project_id=?",
@@ -140,6 +154,37 @@ class ProjectStepIntakeIT {
         var second = intake.prepare(project.projectId(), 1, "second", 1, candidate);
         assertThat(second.seedSha256()).isEqualTo(candidate);
         assertThat(second.seedSha256()).isNotEqualTo(project.seedSha256());
+    }
+
+    @Test void correctionCannotHideEarlierOutsidePathChange() {
+        var project = ready();
+        var first = intake.prepare(project.projectId(), 1, "first", 1, project.seedSha256());
+        String seedJson = jdbc.queryForObject("select files_json::text from workspace_snapshot where sha256=?",
+                String.class, project.seedSha256());
+        Map<String,String> files = new TreeMap<>(json.readValue(seedJson,
+                new TypeReference<Map<String,String>>() {}));
+        files.put("docs/outside.md", "outside\n");
+        String candidate = SnapshotHasher.snapshot(files);
+        int bytes = files.values().stream().mapToInt(value ->
+                value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).sum();
+        jdbc.update("insert into workspace_snapshot(sha256,files_json,byte_count,file_count) " +
+                "values (?,?::jsonb,?,?) on conflict do nothing",
+                candidate, json.writeValueAsString(files), bytes, files.size());
+        jdbc.update("update project_step_attempt set candidate_sha256=?,status='REVISE' where run_id=?",
+                candidate, first.runId());
+        var correction = intake.prepare(project.projectId(), 1, "first", 2, candidate);
+        var router = new ToolRouter(workspaces, new com.brianmehrman.harness.runner.Runner() {
+            public void ensureStarted(com.brianmehrman.harness.runner.InvocationRequest request) { throw new AssertionError(); }
+            public java.util.Optional<com.brianmehrman.harness.runner.InvocationResult> result(String id) { throw new AssertionError(); }
+            public void cancel(String id) { throw new AssertionError(); }
+            public boolean stopConfirmed(String id) { throw new AssertionError(); }
+        }, (run, invocation, snapshot, randomSeed, deadline) -> { throw new AssertionError(); },
+                blobs, jdbc, reviews);
+        var submitted = router.route(new ToolInvocation(correction.runId(), "submit-" + UUID.randomUUID(),
+                new SnapshotRef(candidate), new ToolRequest("provider-1", "submit",
+                "{\"summary\":\"done\"}"), System.currentTimeMillis() + 10_000));
+        assertThat(submitted.responseJson()).contains("outside the step allowlist");
+        assertThat(submitted.attemptedSubmission()).isFalse();
     }
 
     @Test void approvalsAreRequiredBeforeIntake() {

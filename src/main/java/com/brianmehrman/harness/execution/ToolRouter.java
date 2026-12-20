@@ -105,6 +105,7 @@ public final class ToolRouter {
         String path = args.path("path").asText();
         String content = args.path("content").asText();
         if (ModelPathPolicy.denied(path)) return error(call, "PATH_DENIED");
+        if (reviews != null) reviews.validateProjectWrite(call.runId(), path);
         String current = workspaces.files(call.runId(), call.snapshot()).get(path);
         String actual = current == null ? "absent" : SnapshotHasher.content(current);
         if (!actual.equals(args.path("expectedSha256").asText()))

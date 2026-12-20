@@ -155,6 +155,8 @@ public class ProjectStepIntake {
         jdbc.update("insert into run_workspace(run_id,benchmark_version,seed_sha256) " +
                 "values (?,'repository-v1',?)", runId, seedSha256);
         jdbc.update("insert into run_snapshot(run_id,sha256) values (?,?)", runId, seedSha256);
+        if (!originalSeed.equals(seedSha256))
+            jdbc.update("insert into run_snapshot(run_id,sha256) values (?,?)", runId, originalSeed);
         jdbc.update("insert into repository_work_item(run_id,title,instructions_blob_id," +
                 "profile_revision,base_commit,seed_sha256) values (?,?,?,?,?,?)", runId,
                 step.goal().substring(0, Math.min(160, step.goal().length())), instructionBlob,
