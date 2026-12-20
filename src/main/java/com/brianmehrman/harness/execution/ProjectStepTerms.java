@@ -1,11 +1,13 @@
 package com.brianmehrman.harness.execution;
 
 import java.util.List;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 /** Parent-owned identity and frozen criteria for one developer child. */
 public record ProjectStepTerms(String projectId, String executionId, int planVersion, String planSha256,
         String specSha256, String stepId, int attempt, String originalSeedSha256,
-        List<String> criteria, List<String> allowedPaths, String requiredCheck) {
+        List<String> criteria, List<String> allowedPaths, String requiredCheck,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String guidance) {
     public ProjectStepTerms {
         if (projectId == null || projectId.isBlank() ||
                 executionId == null || !executionId.matches("[0-9a-f]{64}") || planVersion < 1 ||
@@ -17,5 +19,7 @@ public record ProjectStepTerms(String projectId, String executionId, int planVer
                 requiredCheck == null) throw new IllegalArgumentException("Invalid Project step terms");
         criteria = List.copyOf(criteria);
         allowedPaths = List.copyOf(allowedPaths);
+        if (guidance != null && (guidance.isBlank() || guidance.length() > 4000))
+            throw new IllegalArgumentException("Invalid bounded operator guidance");
     }
 }

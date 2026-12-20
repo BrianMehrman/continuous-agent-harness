@@ -2,6 +2,8 @@ package com.brianmehrman.harness.config;
 
 import com.brianmehrman.harness.execution.CodingWorkflowImpl;
 import com.brianmehrman.harness.execution.RunActivitiesImpl;
+import com.brianmehrman.harness.project.ProjectActivitiesImpl;
+import com.brianmehrman.harness.project.ProjectWorkflowImpl;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowClientOptions;
 import io.temporal.serviceclient.WorkflowServiceStubs;
@@ -42,12 +44,13 @@ public class TemporalConfiguration {
     @Bean
     @Profile("worker")
     ApplicationRunner startCodingWorker(WorkerFactory factory, RunActivitiesImpl activities,
+            ProjectActivitiesImpl projectActivities,
             WorkerOptions codingWorkerOptions,
             @Value("${harness.temporal.task-queue:coding-v1}") String taskQueue) {
         return args -> {
             var worker = factory.newWorker(taskQueue, codingWorkerOptions);
-            worker.registerWorkflowImplementationTypes(CodingWorkflowImpl.class);
-            worker.registerActivitiesImplementations(activities);
+            worker.registerWorkflowImplementationTypes(CodingWorkflowImpl.class, ProjectWorkflowImpl.class);
+            worker.registerActivitiesImplementations(activities, projectActivities);
             factory.start();
         };
     }

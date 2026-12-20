@@ -43,7 +43,7 @@ public class ProjectStepIntake {
 
     public Prepared prepare(String projectId, int planVersion, String stepId, int attempt, String seedSha256) {
         if (projectId == null || projectId.isBlank() || stepId == null || stepId.isBlank() ||
-                planVersion < 1 || attempt < 1 || attempt > 3 ||
+                planVersion < 1 || attempt < 1 ||
                 seedSha256 == null || !seedSha256.matches("[0-9a-f]{64}"))
             throw new IllegalArgumentException("Invalid Project step identity");
         return transactions.execute(tx -> prepareLocked(projectId, planVersion, stepId, attempt, seedSha256));
@@ -67,8 +67,10 @@ public class ProjectStepIntake {
             return prior;
         }
         var project = projects.detail(projectId);
+        if (attempt > 3 && attempt > authorizedThrough(projectId, planVersion, stepId))
+            throw new IllegalArgumentException("Developer attempts require bounded operator authorization");
         if (!project.frozen() || planVersion != project.planVersion() ||
-                !List.of("READY_TO_EXECUTE", "RUNNING").contains(project.status()))
+                !List.of("READY_TO_EXECUTE", "RUNNING", "RESUME_REQUESTED").contains(project.status()))
             throw new IllegalArgumentException("Project is not ready for developer intake");
         var gates = jdbc.queryForMap("select spec_approved_sha256,plan_approved_sha256 from " +
                 "project_projection where project_id=?", projectId);
@@ -127,6 +129,7 @@ public class ProjectStepIntake {
                 role.allowRemote() && options.allowRemote(), costLimit,
                 Math.max(role.costBufferPercent(), options.costBufferPercent())));
         var profile = resolved.profile();
+        String guidance = attempt > 3 ? guidance(projectId, planVersion, stepId, attempt) : null;
         String executionId = SnapshotHasher.content("project-execution-v1\n" +
                 json.writeValueAsString(Map.of("projectId", projectId, "baseCommit",
                         project.baseCommit(), "mode", project.mode().name(), "specSha256",
@@ -134,7 +137,7 @@ public class ProjectStepIntake {
                         "terms", project.terms())));
         var stepTerms = new ProjectStepTerms(projectId, executionId, planVersion, project.planSha256(),
                 project.specSha256(), stepId, attempt, originalSeed, step.criteria(),
-                step.allowedPaths(), step.requiredCheck().name());
+                step.allowedPaths(), step.requiredCheck().name(), guidance);
         String inputSha = SnapshotHasher.content("project-step-input-v1\n" +
                 json.writeValueAsString(Map.of("terms", stepTerms, "seed", seedSha256,
                         "profile", profile.id(), "runTerms", resolved.terms(), "limits", step.limits(),
@@ -142,7 +145,8 @@ public class ProjectStepIntake {
         String runId = "run-" + SnapshotHasher.content("run-id-v1\n" + commandId);
         String instruction = "Project goal: " + project.goal() + "\nStep goal: " + step.goal() +
                 "\nAllowed paths: " + String.join(", ", step.allowedPaths()) +
-                "\nRequired check: " + step.requiredCheck();
+                "\nRequired check: " + step.requiredCheck() +
+                (guidance == null ? "" : "\nOperator guidance: " + guidance);
         String instructionBlob = blobs.put("text/plain; charset=utf-8",
                 instruction.getBytes(StandardCharsets.UTF_8));
         var spec = new RunSpec(runId, commandId, inputSha, "repository-v1", project.planSha256(),
@@ -184,5 +188,25 @@ public class ProjectStepIntake {
                 "current_attempt=?,status='RUNNING',updated_at=now() where project_id=?",
                 sequence, stepId, attempt, projectId);
         return new Prepared(runId, commandId, seedSha256);
+    }
+
+    private int authorizedThrough(String projectId, int planVersion, String stepId) {
+        Integer result = jdbc.queryForObject("select coalesce(max((payload_json->>'throughAttempt')::integer),3) " +
+                "from project_event where project_id=? and type='CONTINUATION_AUTHORIZED' " +
+                "and payload_json->>'planVersion'=? and payload_json->>'stepId'=?",
+                Integer.class, projectId, Integer.toString(planVersion), stepId);
+        return result == null ? 3 : result;
+    }
+
+    private String guidance(String projectId, int planVersion, String stepId, int attempt) {
+        var rows = jdbc.queryForList("select payload_json->>'guidance' from project_event " +
+                "where project_id=? and type='CONTINUATION_AUTHORIZED' " +
+                "and payload_json->>'planVersion'=? and payload_json->>'stepId'=? " +
+                "and (payload_json->>'throughAttempt')::integer>=? " +
+                "order by sequence desc limit 1", String.class, projectId,
+                Integer.toString(planVersion), stepId, attempt);
+        if (rows.isEmpty() || rows.getFirst() == null)
+            throw new IllegalArgumentException("Bounded continuation guidance is missing");
+        return rows.getFirst();
     }
 }

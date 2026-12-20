@@ -1,6 +1,8 @@
 package com.brianmehrman.harness.project;
 
 import com.brianmehrman.harness.workspace.SnapshotHasher;
+import com.brianmehrman.harness.execution.ResumeCommand;
+import com.brianmehrman.harness.execution.RunSpec;
 import java.util.Map;
 import java.util.Objects;
 import org.springframework.beans.factory.ObjectProvider;
@@ -27,6 +29,28 @@ public class ProjectCommandService {
 
     public record Stop(String commandId, String projectId, long expectedVersion) {
         public Stop { basic(commandId, projectId, expectedVersion); }
+    }
+
+    public record StepDecision(String commandId, String projectId, long expectedVersion,
+            int planVersion, String stepId, int attempt, String candidateSha256,
+            ReviewVerdict.Decision decision, String reason) {
+        public StepDecision {
+            basic(commandId, projectId, expectedVersion);
+            if (planVersion < 1 || stepId == null || stepId.isBlank() || attempt < 1 ||
+                    candidateSha256 == null || !candidateSha256.matches("[0-9a-f]{64}") ||
+                    decision == null || decision == ReviewVerdict.Decision.REVISE &&
+                    (reason == null || reason.isBlank() || reason.length() > 4000))
+                throw new IllegalArgumentException("Invalid human step decision");
+        }
+    }
+
+    public record ChildResume(String projectId, long expectedProjectVersion,
+            String runId, ResumeCommand command) {
+        public ChildResume {
+            if (projectId == null || projectId.isBlank() || expectedProjectVersion < 1 ||
+                    runId == null || runId.isBlank() || command == null)
+                throw new IllegalArgumentException("Invalid Project child resume");
+        }
     }
 
     public record Continuation(String commandId, String projectId, long expectedVersion,
@@ -113,6 +137,67 @@ public class ProjectCommandService {
         return dispatchers.getObject().deliver(command.commandId());
     }
 
+    public ProjectStore.Detail decideStep(StepDecision command) {
+        acceptStep(command);
+        return dispatchers.getObject().deliver(command.commandId());
+    }
+
+    /** Accepted here; the parent Activity delivers it to the child outside this transaction. */
+    public ProjectStore.Detail resumeChild(ChildResume request) {
+        Objects.requireNonNull(request);
+        String payload = json.writeValueAsString(request);
+        String inputSha = SnapshotHasher.content("project-command-v1\n" + payload);
+        transactions.execute(tx -> {
+            lock(request.projectId());
+            if (existing(request.command().commandId(), inputSha)) return null;
+            ProjectStore.Detail current = store.detail(request.projectId());
+            if (!"PAUSED".equals(current.status()) ||
+                    current.version() != request.expectedProjectVersion())
+                throw new IllegalArgumentException("Project child resume is stale or ineligible");
+            var runs = jdbc.queryForList("select run_id from project_step_attempt where project_id=? " +
+                    "and run_id=? and status='STARTED'", String.class,
+                    request.projectId(), request.runId());
+            if (runs.size() != 1) throw new IllegalArgumentException("Project child is not active");
+            RunSpec spec = json.readValue(jdbc.queryForObject("select spec_json::text from run_request " +
+                    "where run_id=?", String.class, request.runId()), RunSpec.class);
+            var policy = spec.policy();
+            if (request.command().extraTurns() > policy.resumeTurns() ||
+                    request.command().extraToolCalls() > policy.resumeToolCalls() ||
+                    request.command().extraMinutes() > policy.resumeMinutes())
+                throw new IllegalArgumentException("Resume exceeds the child policy");
+            insert(request.command().commandId(), request.projectId(), "CHILD_RESUME",
+                    request.expectedProjectVersion(), inputSha, payload);
+            return null;
+        });
+        dispatchers.getObject().wake(request.projectId());
+        return store.detail(request.projectId());
+    }
+
+    public void acceptStep(StepDecision command) {
+        Objects.requireNonNull(command);
+        String payload = json.writeValueAsString(command);
+        String inputSha = SnapshotHasher.content("project-command-v1\n" + payload);
+        transactions.execute(tx -> {
+            lock(command.projectId());
+            if (existing(command.commandId(), inputSha)) return null;
+            ProjectStore.Detail current = store.detail(command.projectId());
+            if (current.mode() != ProjectStore.Mode.HUMAN ||
+                    !"AWAITING_HUMAN_STEP_REVIEW".equals(current.status()) ||
+                    current.version() != command.expectedVersion() ||
+                    current.planVersion() != command.planVersion())
+                throw new IllegalArgumentException("Human step decision is stale or ineligible");
+            var candidates = jdbc.queryForList("select candidate_sha256 from project_step_attempt " +
+                    "where project_id=? and plan_version=? and step_id=? and attempt=? " +
+                    "and status='AWAITING_HUMAN_REVIEW'", String.class, command.projectId(),
+                    command.planVersion(), command.stepId(), command.attempt());
+            if (candidates.size() != 1 || !command.candidateSha256().equals(candidates.getFirst()))
+                throw new IllegalArgumentException("Human step candidate digest is stale");
+            insert(command.commandId(), command.projectId(), "HUMAN_STEP",
+                    command.expectedVersion(), inputSha, payload);
+            return null;
+        });
+    }
+
     public ProjectStore.Detail continueBounded(Continuation command) {
         acceptSimple(command.commandId(), command.projectId(), command.expectedVersion(),
                 "CONTINUE", json.writeValueAsString(command), true);
@@ -129,6 +214,7 @@ public class ProjectCommandService {
             if (current.version() != version || needsOperator &&
                     !"NEEDS_OPERATOR".equals(current.status()))
                 throw new IllegalArgumentException("Project command is stale or ineligible");
+            if ("CONTINUE".equals(kind)) requireRejectedAttemptStop(projectId);
             insert(commandId, projectId, kind, version, inputSha, payload);
             return null;
         });
@@ -178,6 +264,39 @@ public class ProjectCommandService {
                             "decision", agent.verdict().decision().name(),
                             "requestSha256", agent.request().inputSha256()));
                 }
+                case "HUMAN_STEP" -> {
+                    StepDecision decision = json.readValue(payload, StepDecision.class);
+                    if (current.mode() != ProjectStore.Mode.HUMAN ||
+                            !"AWAITING_HUMAN_STEP_REVIEW".equals(current.status()) ||
+                            current.planVersion() != decision.planVersion())
+                        throw new IllegalArgumentException("Human step decision became stale");
+                    var candidates = jdbc.query("select run_id,candidate_sha256 from project_step_attempt " +
+                                    "where project_id=? and plan_version=? and step_id=? and attempt=? " +
+                                    "and status='AWAITING_HUMAN_REVIEW'",
+                            (rs,n) -> new String[]{rs.getString(1),rs.getString(2)}, projectId,
+                            decision.planVersion(), decision.stepId(), decision.attempt());
+                    if (candidates.size() != 1 || !decision.candidateSha256().equals(candidates.getFirst()[1]))
+                        throw new IllegalArgumentException("Human step candidate digest became stale");
+                    boolean approved = decision.decision() == ReviewVerdict.Decision.APPROVE;
+                    jdbc.update("update project_step_attempt set status=?,updated_at=now() " +
+                            "where run_id=?", approved ? "APPROVED" : "REVISE", candidates.getFirst()[0]);
+                    if (approved) jdbc.update("update project_record set accepted_sha256=?," +
+                            "version=version+1,updated_at=now() where project_id=?",
+                            decision.candidateSha256(), projectId);
+                    else bump(projectId);
+                    String next = !approved && decision.attempt() + 1 > authorizedThrough(
+                            projectId, decision.planVersion(), decision.stepId()) ? "NEEDS_OPERATOR" : "RUNNING";
+                    jdbc.update("update project_projection set status=?,needs_operator_reason=?," +
+                            "updated_at=now() where project_id=?", next,
+                            "NEEDS_OPERATOR".equals(next) ? "THREE_REJECTED_ATTEMPTS" : null, projectId);
+                    var evidence = new java.util.LinkedHashMap<String,String>();
+                    evidence.put("stepId", decision.stepId());
+                    evidence.put("attempt", Integer.toString(decision.attempt()));
+                    evidence.put("candidateSha256", decision.candidateSha256());
+                    evidence.put("decision", decision.decision().name());
+                    if (decision.reason() != null) evidence.put("reason", decision.reason());
+                    appendEvent(projectId, "HUMAN_STEP_DECISION", evidence);
+                }
                 case "STOP" -> {
                     jdbc.update("update project_projection set status='STOP_REQUESTED',updated_at=now() " +
                             "where project_id=?", projectId);
@@ -188,17 +307,35 @@ public class ProjectCommandService {
                     Continuation continuation = json.readValue(payload, Continuation.class);
                     if (!"NEEDS_OPERATOR".equals(current.status()))
                         throw new IllegalArgumentException("Project is not awaiting operator guidance");
+                    requireRejectedAttemptStop(projectId);
+                    var position = jdbc.queryForMap("select current_step_id,current_attempt from " +
+                            "project_projection where project_id=?", projectId);
                     jdbc.update("update project_projection set status='RESUME_REQUESTED',updated_at=now() " +
                             "where project_id=?", projectId);
                     bump(projectId);
-                    appendEvent(projectId, "CONTINUATION_AUTHORIZED", Map.of(
-                            "commandId", commandId, "guidance", continuation.guidance(),
-                            "maxAttempts", Integer.toString(continuation.maxAttempts())));
+                    var authorization = new java.util.LinkedHashMap<String,String>();
+                    authorization.put("commandId", commandId);
+                    authorization.put("guidance", continuation.guidance());
+                    authorization.put("maxAttempts", Integer.toString(continuation.maxAttempts()));
+                    authorization.put("planVersion", Integer.toString(current.planVersion()));
+                    if (position.get("current_step_id") != null && position.get("current_attempt") != null) {
+                        authorization.put("stepId", (String)position.get("current_step_id"));
+                        authorization.put("throughAttempt", Integer.toString(
+                                ((Number)position.get("current_attempt")).intValue() + continuation.maxAttempts()));
+                    }
+                    appendEvent(projectId, "CONTINUATION_AUTHORIZED", authorization);
                 }
                 default -> throw new IllegalArgumentException("Unknown Project command kind");
             }
             return finish(commandId, projectId);
         });
+    }
+
+    private void requireRejectedAttemptStop(String projectId) {
+        String reason = jdbc.queryForObject("select needs_operator_reason from project_projection " +
+                "where project_id=?", String.class, projectId);
+        if (!"THREE_REJECTED_ATTEMPTS".equals(reason))
+            throw new IllegalArgumentException("Bounded continuation requires three rejected attempts");
     }
 
     private void recorded(ReviewRequest request, ReviewVerdict verdict) {
@@ -249,6 +386,14 @@ public class ProjectCommandService {
 
     private void bump(String projectId) {
         jdbc.update("update project_record set version=version+1,updated_at=now() where project_id=?", projectId);
+    }
+
+    private int authorizedThrough(String projectId, int planVersion, String stepId) {
+        Integer result = jdbc.queryForObject("select coalesce(max((payload_json->>'throughAttempt')::integer),3) " +
+                "from project_event where project_id=? and type='CONTINUATION_AUTHORIZED' " +
+                "and payload_json->>'planVersion'=? and payload_json->>'stepId'=?",
+                Integer.class, projectId, Integer.toString(planVersion), stepId);
+        return result == null ? 3 : result;
     }
 
     private ProjectStore.Detail finish(String commandId, String projectId) {

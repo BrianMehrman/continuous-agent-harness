@@ -160,6 +160,11 @@ class ProjectCommandsIT {
                 "reject-" + id, id, created.version(), ReviewRequest.Gate.SPEC,
                 created.specSha256(), ReviewVerdict.Decision.REVISE, "Missing acceptance detail"));
         assertThat(store.events(id, 0).getLast().payloadJson()).contains("Missing acceptance detail");
+        assertThatThrownBy(() -> commands.continueBounded(new ProjectCommandService.Continuation(
+                "ineligible-" + id, id, rejected.version(), "Investigate the criteria", 1)))
+                .isInstanceOf(IllegalArgumentException.class);
+        jdbc.update("update project_projection set needs_operator_reason='THREE_REJECTED_ATTEMPTS' " +
+                "where project_id=?", id);
         var resumed = commands.continueBounded(new ProjectCommandService.Continuation(
                 "continue-" + id, id, rejected.version(), "Investigate the criteria", 1));
         assertThat(resumed.status()).isEqualTo("RESUME_REQUESTED");
