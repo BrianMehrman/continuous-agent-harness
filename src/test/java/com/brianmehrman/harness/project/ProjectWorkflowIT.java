@@ -121,12 +121,51 @@ class ProjectWorkflowIT {
         assertThat(projects.events(id, 0).stream().map(ProjectStore.Event::type))
                 .contains("DEVELOPER_CHILD_STARTED", "DEVELOPER_STEP_REVIEWED", "PROJECT_READY_FOR_REVIEW");
         assertThat(gateway.starts).containsExactly(first, correction, second);
+        var reloaded = details.detail(id);
+        assertThat(reloaded.projection().status()).isEqualTo("READY_FOR_REVIEW");
+        assertThat(reloaded.projection().acceptedSha256()).isEqualTo(finalCandidate);
+        assertThat(reloaded.reviews()).hasSize(5);
+        var specReview = reloaded.reviews().stream().filter(item -> item.gate().equals("SPEC"))
+                .findFirst().orElseThrow();
+        var planReview = reloaded.reviews().stream().filter(item -> item.gate().equals("PLAN"))
+                .findFirst().orElseThrow();
+        assertThat(json.readValue(blobs.get(specReview.requestBlobId()), ReviewRequest.class)
+                .specSha256()).isEqualTo(project.specSha256());
+        assertThat(json.readValue(blobs.get(planReview.requestBlobId()), ReviewRequest.class)
+                .planSha256()).isEqualTo(project.planSha256());
+        assertThat(reloaded.reviews().stream().filter(item -> item.gate().equals("STEP") &&
+                item.developerAttempt() == 1 && item.stepId().equals("first"))
+                .findFirst().orElseThrow().decision()).isEqualTo("REVISE");
+        var correctionReview = reloaded.reviews().stream().filter(item -> item.gate().equals("STEP") &&
+                item.developerAttempt() == 2 && item.stepId().equals("first"))
+                .findFirst().orElseThrow();
+        assertThat(json.readValue(blobs.get(correctionReview.requestBlobId()), ReviewRequest.class)
+                .candidateSha256()).isEqualTo(candidate2);
+        assertThat(reloaded.reviews().stream().filter(item -> item.gate().equals("STEP") &&
+                item.stepId().equals("second"))
+                .findFirst().orElseThrow().decision()).isEqualTo("APPROVE");
+        assertThat(reloaded.attempts()).hasSize(3);
+        assertThat(details.finalDiff(id)).contains("Corrected candidate", "Complete");
         String finalCheck = jdbc.queryForObject("select check_invocation_id from project_step_attempt " +
                 "where run_id=?", String.class, second);
+        assertThat(reloaded.attempts().stream().filter(item -> second.equals(item.runId()))
+                .findFirst().orElseThrow()).satisfies(item -> {
+                    assertThat(item.checkInvocationId()).isEqualTo(finalCheck);
+                    assertThat(item.checkOperation()).isEqualTo("BUILD");
+                    assertThat(item.checkSnapshotSha256()).isEqualTo(finalCandidate);
+                    assertThat(item.checkStatus()).isEqualTo("SUCCEEDED");
+                    assertThat(item.checkUncertain()).isFalse();
+                });
         jdbc.update("update runner_invocation set result_json=jsonb_set(result_json,'{uncertain}'," +
                 "'true'::jsonb) where invocation_id=?", finalCheck);
         assertThat(details.detail(id).attempts().stream().filter(item -> second.equals(item.runId()))
                 .findFirst().orElseThrow().checkUncertain()).isTrue();
+        jdbc.update("update runner_invocation set result_json=jsonb_set(result_json,'{uncertain}'," +
+                "'false'::jsonb) where invocation_id=?", finalCheck);
+        assertThat(details.detail(id).attempts().stream().filter(item -> second.equals(item.runId()))
+                .findFirst().orElseThrow().checkUncertain()).isFalse();
+        System.out.println("M3 scripted journey project=" + id + " runs=" + first + "," + correction + "," + second +
+                " accepted=" + finalCandidate + " finalCheck=" + finalCheck);
     }
 
     @Test void humanDocumentGatesWaitAndCandidateNeedsExactDecision() {
@@ -149,6 +188,8 @@ class ProjectWorkflowIT {
         String candidate = finishChild(gateway, first, "README.md", "# Human candidate\n", "TEST");
         assertThat(activities.advance(project.projectId())).isEqualTo("AWAITING_HUMAN_STEP_REVIEW");
         var pending = projects.detail(project.projectId());
+        assertThat(details.detail(project.projectId()).projection().status())
+                .isEqualTo("AWAITING_HUMAN_STEP_REVIEW");
         assertThatThrownBy(() -> commands.decideStep(new ProjectCommandService.StepDecision(
                 "stale-step-" + project.projectId(), project.projectId(), pending.version(),
                 1, "first", 1, "f".repeat(64), ReviewVerdict.Decision.APPROVE, null)))
@@ -159,6 +200,7 @@ class ProjectWorkflowIT {
         assertThat(accepted(project.projectId())).isEqualTo(candidate);
         assertThat(activities.advance(project.projectId())).isEqualTo("RUNNING");
         assertThat(attempt(project.projectId(), "second", 1)).isNotBlank();
+        System.out.println("M3 human gate project=" + project.projectId() + " candidate=" + candidate);
     }
 
     @Test void thirdRejectionPausesAndBoundedAuthorizationAllowsOnlyTwoMoreAttempts() {
@@ -176,6 +218,8 @@ class ProjectWorkflowIT {
             assertThat(activities.advance(id)).isEqualTo(number == 3 ? "NEEDS_OPERATOR" : "RUNNING");
         }
         assertThat(accepted(id)).isEqualTo(project.seedSha256());
+        assertThat(details.detail(id).projection().needsOperatorReason())
+                .contains("THREE_REJECTED_ATTEMPTS");
         assertThat(jdbc.queryForObject("select count(*) from project_step_attempt where project_id=? " +
                 "and step_id='second'", Integer.class, id)).isZero();
         assertThatThrownBy(() -> intake.prepare(id, 1, "first", 4,
@@ -196,6 +240,7 @@ class ProjectWorkflowIT {
                 "where run_id=?", String.class, fourth);
         assertThat(new String(blobs.get(instructionBlob), StandardCharsets.UTF_8))
                 .contains("Operator guidance: Address recurring finding");
+        System.out.println("M3 hard stop project=" + id + " continuedRun=" + fourth);
     }
 
     @Test void stopWaitsForTerminalChildAcknowledgment() {
