@@ -34,6 +34,7 @@ class ProjectWorkflowIT {
     @Autowired ProjectStore projects;
     @Autowired ProjectCommandService commands;
     @Autowired ProjectStepIntake intake;
+    @Autowired ProjectDetailQuery details;
     @Autowired ProfileRevisionStore profiles;
     @Autowired BlobStore blobs;
     @Autowired ReviewArtifactService reviews;
@@ -120,6 +121,12 @@ class ProjectWorkflowIT {
         assertThat(projects.events(id, 0).stream().map(ProjectStore.Event::type))
                 .contains("DEVELOPER_CHILD_STARTED", "DEVELOPER_STEP_REVIEWED", "PROJECT_READY_FOR_REVIEW");
         assertThat(gateway.starts).containsExactly(first, correction, second);
+        String finalCheck = jdbc.queryForObject("select check_invocation_id from project_step_attempt " +
+                "where run_id=?", String.class, second);
+        jdbc.update("update runner_invocation set result_json=jsonb_set(result_json,'{uncertain}'," +
+                "'true'::jsonb) where invocation_id=?", finalCheck);
+        assertThat(details.detail(id).attempts().stream().filter(item -> second.equals(item.runId()))
+                .findFirst().orElseThrow().checkUncertain()).isTrue();
     }
 
     @Test void humanDocumentGatesWaitAndCandidateNeedsExactDecision() {

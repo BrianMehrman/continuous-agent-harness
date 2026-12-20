@@ -101,9 +101,11 @@ python3 scripts/harness.py project-events PROJECT_ID --after 0 --follow
 | Method and path | Purpose |
 |---|---|
 | `POST /api/projects` | Create a draft with `{projectId, commandId, goal, specMarkdown, plan, mode?}`; mode defaults to `AGENT`. |
+| `GET /api/projects` | List every Project needing operator action plus up to 100 recently updated Projects, with mode, state, and current step. |
 | `GET /api/projects/{id}` | Return Project state, all spec and plan versions, accepted snapshot, ordered attempts, reviewer identity and verdicts, diff and host check receipt references. |
 | `GET /api/projects/{id}/events?after=N` | Return at most 200 ordered durable events after sequence `N`. |
 | `GET /api/projects/{id}/diffs/{digest}` | Download a diff linked to one of this Project's attempts; an unrelated digest returns `404`. |
+| `GET /api/projects/{id}/final-diff` | Download the current accepted snapshot diff from the frozen base, including the final diff at `READY_FOR_REVIEW`. |
 | `POST /api/projects/{id}/freeze` | Freeze `{commandId, expectedVersion, terms}` and schedule the Temporal parent. |
 | `POST /api/projects/{id}/spec` | Revise `{commandId, expectedVersion, specMarkdown}` in draft or operator stop. |
 | `POST /api/projects/{id}/plan` | Revise `{commandId, expectedVersion, plan}` with the next plan version and current spec digest. |

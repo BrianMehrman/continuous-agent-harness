@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError, type Pause, type Profile, type Resume, type RunDetail, type WorkDetail, type WorkEvent, type WorkList, type WorkSummary } from './api';
+import { api, ApiError, type Pause, type Profile, type ProjectDetail, type ProjectEvent, type ProjectSummary, type Resume, type RunDetail, type WorkDetail, type WorkEvent, type WorkList, type WorkSummary } from './api';
 import { dollarsToMicros, formatCommandStatus, formatCost, formatCostPause, formatDollars, formatPauseUsage, remoteReady } from './run-detail';
+import ProjectDetailView from './ProjectDetailView';
 
 const stages = ['Queued', 'Model', 'Tool', 'Check', 'Submit', 'Review', 'Paused', 'Terminal'];
 const terminal = new Set(['READY_FOR_REVIEW', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'EXPIRED', 'LIMIT_EXHAUSTED', 'INFRASTRUCTURE_FAILED', 'CONTEXT_OVERFLOW', 'STALLED']);
@@ -58,6 +59,11 @@ export default function App() {
   const [detail, setDetail] = useState<WorkDetail | null>(null);
   const [selectedRun, setSelectedRun] = useState<string | null>(null);
   const [runDetail, setRunDetail] = useState<RunDetail | null>(null);
+  const [projectList, setProjectList] = useState<ProjectSummary[]>([]);
+  const [selectedProject, setSelectedProject] = useState<string | null>(null);
+  const [projectDetail, setProjectDetail] = useState<ProjectDetail | null>(null);
+  const [projectEvents, setProjectEvents] = useState<ProjectEvent[]>([]);
+  const [projectIdInput, setProjectIdInput] = useState('');
   const [events, setEvents] = useState<WorkEvent[]>([]);
   const [title, setTitle] = useState('');
   const [instructions, setInstructions] = useState('');
@@ -74,6 +80,9 @@ export default function App() {
   const [now, setNow] = useState(Date.now());
   const selectedRef = useRef<string | null>(null);
   const selectedRunRef = useRef<string | null>(null);
+  const selectedProjectRef = useRef<string | null>(null);
+  const projectCursor = useRef(0);
+  const pendingProjectCommand = useRef<{ key: string; id: string } | null>(null);
   const cursor = useRef(0);
   const pendingCancel = useRef<{ id: string; version: number } | null>(null);
   const pendingControl = useRef<{ id: string; version: number; kind: string } | null>(null);
@@ -96,13 +105,18 @@ export default function App() {
     const params = new URLSearchParams(location.search);
     const saved = params.get('work');
     const savedRun = params.get('run');
-    if (saved) choose(saved); else if (savedRun) chooseRun(savedRun);
-    void refresh();
-    const timer = setInterval(() => { setNow(Date.now()); void refresh(); }, 2500);
+    const savedProject = params.get('project');
+    if (savedProject) chooseProject(savedProject); else if (saved) choose(saved); else if (savedRun) chooseRun(savedRun);
+    if (!savedProject) void refresh();
+    void refreshProjects();
+    const timer = setInterval(() => { setNow(Date.now()); if (!selectedProjectRef.current) void refresh(); void refreshProjects(); }, 2500);
     return () => clearInterval(timer);
   }, []);
 
   function choose(id: string) {
+    selectedProjectRef.current = null;
+    setSelectedProject(null);
+    setProjectDetail(null);
     pendingCancel.current = null;
     pendingControl.current = null;
     selectedRef.current = id;
@@ -117,6 +131,9 @@ export default function App() {
   }
 
   function chooseRun(id: string) {
+    selectedProjectRef.current = null;
+    setSelectedProject(null);
+    setProjectDetail(null);
     pendingControl.current = null;
     selectedRef.current = null;
     selectedRunRef.current = id;
@@ -126,6 +143,80 @@ export default function App() {
     setSelectedRun(id);
     history.replaceState({}, '', `/?run=${encodeURIComponent(id)}`);
     void refresh();
+  }
+
+  function chooseProject(id: string) {
+    const trimmed = id.trim();
+    if (!trimmed) return;
+    setError('');
+    selectedProjectRef.current = trimmed;
+    selectedRef.current = null;
+    selectedRunRef.current = null;
+    setSelected(null);
+    setDetail(null);
+    setSelectedRun(null);
+    setRunDetail(null);
+    projectCursor.current = 0;
+    pendingProjectCommand.current = null;
+    setProjectEvents([]);
+    setSelectedProject(trimmed);
+    history.replaceState({}, '', `/?project=${encodeURIComponent(trimmed)}`);
+    void refreshProjects(trimmed);
+  }
+
+  function closeProject() {
+    selectedProjectRef.current = null;
+    setSelectedProject(null);
+    setProjectDetail(null);
+    setProjectEvents([]);
+    history.replaceState({}, '', '/');
+    void refresh();
+  }
+
+  async function refreshProjects(id = selectedProjectRef.current) {
+    try {
+      const projects = await api.projects();
+      setProjectList(projects);
+      if (!id) return;
+      const item = await api.project(id);
+      if (selectedProjectRef.current !== id) return;
+      setProjectDetail(item);
+      const newer = await api.projectEvents(id, projectCursor.current);
+      if (selectedProjectRef.current !== id) return;
+      if (newer.length) {
+        projectCursor.current = Math.max(projectCursor.current, ...newer.map(event => event.sequence));
+        setProjectEvents(old => [...old, ...newer.filter(event => !old.some(previous => previous.sequence === event.sequence))]
+          .sort((a, b) => a.sequence - b.sequence));
+      }
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 404 && id) {
+        setError(`Project ${short(id)} was not found.`);
+      } else setError(`Project refresh failed: ${String(failure)}`);
+    }
+  }
+
+  async function projectCommand(route: string, body: Record<string, unknown>): Promise<boolean> {
+    const id = selectedProjectRef.current;
+    const version = projectDetail?.project.version;
+    if (!id || version === undefined || busy) return false;
+    const key = JSON.stringify({ id, version, route, body });
+    const commandId = pendingProjectCommand.current?.key === key ? pendingProjectCommand.current.id : freshId();
+    pendingProjectCommand.current = { key, id: commandId };
+    setBusy(true);
+    try {
+      await api.projectCommand(id, route, { ...body, commandId, expectedVersion: version });
+      pendingProjectCommand.current = null;
+      setError('');
+      await refreshProjects(id);
+      return true;
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 409) {
+        pendingProjectCommand.current = null;
+        await refreshProjects(id);
+        setError('Project changed before this command. The latest state has been loaded; review it and try again.');
+      } else setError(`Project command failed: ${String(failure)}. Retry keeps the command ID.`);
+      return false;
+    } finally { setBusy(false); }
   }
 
   async function refresh(id = selectedRef.current) {
@@ -234,11 +325,28 @@ export default function App() {
   const currentStage = detail?.status === 'QUEUED' ? 0 : detail?.status === 'PAUSED' ? stages.indexOf('Paused') : detail?.status === 'READY_FOR_REVIEW' ? 5 :
     Math.max(0, stages.findIndex(stage => stage.toLowerCase() === events.at(-1)?.stage));
 
+  if (selectedProject) return <div className="shell">
+    <header><div className="brand"><span className="mark">◈</span><div><strong>Continuous Agent Harness</strong><small>Local Project console</small></div></div><span className="local-badge">LOCAL · DURABLE PROJECT</span></header>
+    <main>{error && <div className="alert" role="alert">{error}</div>}
+      {projectDetail && projectDetail.project.projectId === selectedProject
+        ? <ProjectDetailView key={selectedProject} detail={projectDetail} events={projectEvents} busy={busy} onCommand={projectCommand} onClose={closeProject} />
+        : <section className="panel"><button className="secondary project-back" onClick={closeProject}>← Work queue</button><p className="empty">Loading Project {selectedProject}…</p></section>}
+    </main>
+  </div>;
+
+  const projectActions = projectList.filter(item => ['NEEDS_OPERATOR','PAUSED'].includes(item.status) ||
+    item.mode === 'HUMAN' && ['WAITING_FOR_SPEC_REVIEW','WAITING_FOR_PLAN_REVIEW','AWAITING_HUMAN_STEP_REVIEW'].includes(item.status));
+
   return <div className="shell">
     <header><div className="brand"><span className="mark">◈</span><div><strong>Continuous Agent Harness</strong><small>Local work console</small></div></div><span className="local-badge">LOCAL · ONE ACTIVE TASK</span></header>
     <main>
       <div className="intro"><div><span className="eyebrow">WORKSPACE / REPOSITORY</span><h1>Work queue</h1><p>Give the local agent a repository task. Changes stay in isolated snapshots until you review the diff.</p></div><div className="count"><strong>{list.queue.length}</strong><span>waiting</span></div></div>
       {error && <div className="alert" role="alert">{error}</div>}
+      {projectActions.length > 0 && <div className="alert project-notice" role="status">Operator action required:{' '}{projectActions.map(item => <button key={item.projectId} className="link" onClick={() => chooseProject(item.projectId)}>{item.goal} · {item.status.replaceAll('_',' ').toLowerCase()}</button>)}</div>}
+      <section className="panel project-list"><div className="panel-heading"><h2>Projects</h2><span>{projectList.length} RECENT</span></div>
+        <form onSubmit={event => { event.preventDefault(); chooseProject(projectIdInput); }} className="project-open"><label>Open Project ID<input value={projectIdInput} onChange={event => setProjectIdInput(event.target.value)} placeholder="Paste a Project ID" /></label><button className="secondary" disabled={!projectIdInput.trim()}>Open</button></form>
+        {projectList.length ? <div className="project-rows">{projectList.map(item => <button key={item.projectId} className="work-row" onClick={() => chooseProject(item.projectId)}><span><strong>{item.goal}</strong><small>{item.projectId} · {item.mode.toLowerCase()} review · plan v{item.planVersion}</small></span><span className="row-status">{item.status.replaceAll('_',' ')}{item.currentStepId && <small>{item.currentStepId}{item.currentAttempt ? ` · attempt ${item.currentAttempt}` : ''}</small>}</span></button>)}</div> : <p className="empty">No Projects yet. Create one with the Project CLI, then open it here.</p>}
+      </section>
       {(list.paused.length + list.pausedRuns.length) > 0 && <div className="alert paused-banner" role="status">
         {list.paused.length + list.pausedRuns.length} paused · waiting for you:{' '}
         {list.paused.map(item => <button key={item.workId} className="link" onClick={() => choose(item.workId)}>{item.title}</button>)}

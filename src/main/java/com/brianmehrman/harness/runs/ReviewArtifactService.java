@@ -114,7 +114,7 @@ public class ReviewArtifactService {
                         rs.getBoolean(6),rs.getString(7)), runId);
     }
 
-    static String diff(java.util.Map<String, String> base, java.util.Map<String, String> changed) {
+    public static String diff(java.util.Map<String, String> base, java.util.Map<String, String> changed) {
         var paths = new TreeSet<String>(); paths.addAll(base.keySet()); paths.addAll(changed.keySet());
         var out = new StringBuilder();
         for (String path : paths) {

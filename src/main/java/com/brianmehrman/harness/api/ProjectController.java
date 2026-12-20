@@ -62,6 +62,9 @@ public class ProjectController {
         catch (IllegalArgumentException invalid) { throw classify(invalid); }
     }
 
+    @GetMapping("/api/projects")
+    public Object list() { return queries.list(); }
+
     @GetMapping("/api/projects/{projectId}/events")
     public Object events(@PathVariable String projectId, @RequestParam(defaultValue = "0") long after) {
         try { return store.events(projectId, after); }
@@ -75,6 +78,16 @@ public class ProjectController {
                     .header("X-Content-Type-Options", "nosniff")
                     .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + digest + ".diff\"")
                     .body(queries.diff(projectId,digest));
+        } catch (IllegalArgumentException invalid) { throw classify(invalid); }
+    }
+
+    @GetMapping("/api/projects/{projectId}/final-diff")
+    public ResponseEntity<String> finalDiff(@PathVariable String projectId) {
+        try {
+            return ResponseEntity.ok().header(HttpHeaders.CONTENT_TYPE, "text/x-diff; charset=utf-8")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"project-final.diff\"")
+                    .body(queries.finalDiff(projectId));
         } catch (IllegalArgumentException invalid) { throw classify(invalid); }
     }
 

@@ -15,6 +15,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Map;
+import java.util.HashMap;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +26,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.core.type.TypeReference;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "harness.api.dispatch-enabled=false")
@@ -47,6 +49,8 @@ class ProjectApiIT {
         JsonNode draft = json.readTree(created.body());
         assertEquals("AGENT", draft.path("mode").asText());
         assertEquals("DRAFT", draft.path("status").asText());
+        JsonNode listed = json.readTree(request("GET", "/api/projects", null).body());
+        assertTrue(listed.findValues("projectId").stream().anyMatch(value -> id.equals(value.asText())));
         assertEquals(201, request("POST", "/api/projects", create).statusCode());
         assertEquals(409, request("POST", "/api/projects",
                 create.replace("Change README", "Change another file")).statusCode());
@@ -119,6 +123,19 @@ class ProjectApiIT {
                 id, "b".repeat(64), draft.path("seedSha256").asText(), "REVISE", digest);
         JsonNode detail = json.readTree(request("GET", "/api/projects/" + id,null).body());
         assertEquals(digest,detail.path("attempts").get(0).path("diffBlobId").asText());
+        Map<String,String> source = json.readValue(jdbc.queryForObject(
+                "select files_json::text from workspace_snapshot where sha256=?", String.class,
+                draft.path("seedSha256").asText()), new TypeReference<>() {});
+        Map<String,String> changed = new HashMap<>(source);
+        changed.put("README.md", "# Changed by Project\n");
+        String accepted = SnapshotHasher.snapshot(changed);
+        jdbc.update("insert into workspace_snapshot(sha256,files_json,byte_count,file_count) " +
+                        "values (?,?::jsonb,?,?) on conflict do nothing", accepted,
+                json.writeValueAsString(changed), changed.values().stream().mapToInt(String::length).sum(),
+                changed.size());
+        jdbc.update("update project_record set accepted_sha256=? where project_id=?", accepted,id);
+        assertTrue(request("GET", "/api/projects/" + id + "/final-diff",null)
+                .body().contains("diff --git a/README.md b/README.md"));
         assertEquals(new String(content,java.nio.charset.StandardCharsets.UTF_8),
                 request("GET", "/api/projects/" + id + "/diffs/" + digest,null).body());
         assertEquals(404, request("GET", "/api/projects/" + id + "/diffs/" + "f".repeat(64),null).statusCode());
@@ -151,6 +168,32 @@ class ProjectApiIT {
         assertEquals(200,request("POST","/api/projects/" + id + "/continue",valid).statusCode());
         assertEquals("5",jdbc.queryForObject("select payload_json->>'throughAttempt' from project_event " +
                 "where project_id=? and type='CONTINUATION_AUTHORIZED'",String.class,id));
+    }
+
+    @Test void olderHumanGateRemainsInActionListAfterOneHundredNewerProjects() throws Exception {
+        String id = id();
+        String profile = profile();
+        JsonNode draft = json.readTree(request("POST", "/api/projects", createBody(id,"HUMAN")).body());
+        request("POST", "/api/projects/" + id + "/freeze", json.writeValueAsString(Map.of(
+                "commandId","freeze-" + id,"expectedVersion",draft.path("version").asLong(),
+                "terms",terms(profile))));
+        jdbc.update("update project_projection set updated_at=now()-interval '2 days' where project_id=?",id);
+        String prefix = "recent-list-" + UUID.randomUUID() + "-";
+        try {
+            jdbc.update("insert into project_record(project_id,creation_command_id,creation_sha256," +
+                            "goal,base_commit,seed_sha256,mode,accepted_sha256) " +
+                            "select ? || n, ? || n,p.creation_sha256,p.goal,p.base_commit,p.seed_sha256," +
+                            "'AGENT',p.accepted_sha256 from project_record p " +
+                            "cross join generate_series(1,101) n where p.project_id=?",prefix,
+                    "create-" + prefix,id);
+            jdbc.update("insert into project_projection(project_id,status) " +
+                    "select project_id,'DRAFT' from project_record where project_id like ?",prefix + "%");
+            JsonNode listed = json.readTree(request("GET", "/api/projects",null).body());
+            assertTrue(listed.findValues("projectId").stream().anyMatch(value -> id.equals(value.asText())));
+        } finally {
+            jdbc.update("delete from project_projection where project_id like ?",prefix + "%");
+            jdbc.update("delete from project_record where project_id like ?",prefix + "%");
+        }
     }
 
     private String id() { return "api-project-" + UUID.randomUUID(); }
