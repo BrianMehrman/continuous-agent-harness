@@ -1,5 +1,8 @@
 package com.brianmehrman.harness.runs;
 
+import com.brianmehrman.harness.execution.ProjectStepTerms;
+import com.brianmehrman.harness.execution.RunSpec;
+import com.brianmehrman.harness.project.StepPathPolicy;
 import com.brianmehrman.harness.workspace.SnapshotRef;
 import com.brianmehrman.harness.workspace.WorkspaceStore;
 import java.nio.charset.StandardCharsets;
@@ -10,6 +13,7 @@ import java.util.TreeSet;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Builds review data from frozen host-owned snapshots and durable runner receipts. */
 @Service
@@ -18,6 +22,7 @@ public class ReviewArtifactService {
     private final JdbcTemplate jdbc;
     private final WorkspaceStore workspaces;
     private final BlobStore blobs;
+    private final JsonMapper json = JsonMapper.builder().build();
 
     public ReviewArtifactService(JdbcTemplate jdbc, WorkspaceStore workspaces, BlobStore blobs) {
         this.jdbc = Objects.requireNonNull(jdbc);
@@ -32,19 +37,22 @@ public class ReviewArtifactService {
         var rows = jdbc.queryForList("select seed_sha256,base_commit,review_blob_id,final_sha256,model_summary from repository_work_item where run_id=? for update", runId);
         if (rows.isEmpty()) throw new IllegalArgumentException("Unknown repository work item");
         var row = rows.getFirst();
+        ProjectStepTerms step = projectStep(runId);
+        String originalSeed = step == null ? (String)row.get("seed_sha256") : step.originalSeedSha256();
+        if (step != null) validateProjectSubmission(runId, finalSnapshot, step);
         if (row.get("review_blob_id") != null) {
             if (!finalSnapshot.sha256().equals(row.get("final_sha256")) || !summary.equals(row.get("model_summary")))
                 throw new IllegalArgumentException("Submission snapshot differs from recorded result");
-            return new ReviewBundle((String)row.get("base_commit"), (String)row.get("seed_sha256"),
+            return new ReviewBundle((String)row.get("base_commit"), originalSeed,
                     finalSnapshot.sha256(), (String)row.get("review_blob_id"), checks(runId), (String)row.get("model_summary"));
         }
-        var base = workspaces.files(runId, new SnapshotRef((String)row.get("seed_sha256")));
+        var base = workspaces.files(runId, new SnapshotRef(originalSeed));
         var changed = workspaces.files(runId, finalSnapshot);
         String diff = diff(base, changed);
         String blob = blobs.put("text/x-diff; charset=utf-8", diff.getBytes(StandardCharsets.UTF_8));
         jdbc.update("update repository_work_item set review_blob_id=?,final_sha256=?,model_summary=? where run_id=?",
                 blob, finalSnapshot.sha256(), summary, runId);
-        return new ReviewBundle((String)row.get("base_commit"), (String)row.get("seed_sha256"),
+        return new ReviewBundle((String)row.get("base_commit"), originalSeed,
                 finalSnapshot.sha256(), blob, checks(runId), summary);
     }
 
@@ -54,27 +62,59 @@ public class ReviewArtifactService {
                 "from repository_work_item where run_id=? for update", runId);
         if (rows.isEmpty()) throw new IllegalArgumentException("Unknown repository work item");
         var row = rows.getFirst();
+        ProjectStepTerms step = projectStep(runId);
+        String originalSeed = step == null ? (String)row.get("seed_sha256") : step.originalSeedSha256();
         if (row.get("review_blob_id") != null)
-            return new ReviewBundle((String)row.get("base_commit"), (String)row.get("seed_sha256"),
+            return new ReviewBundle((String)row.get("base_commit"), originalSeed,
                     (String)row.get("final_sha256"), (String)row.get("review_blob_id"), checks(runId), null);
-        var base = workspaces.files(runId, new SnapshotRef((String)row.get("seed_sha256")));
+        var base = workspaces.files(runId, new SnapshotRef(originalSeed));
         var changed = workspaces.files(runId, finalSnapshot);
         String blob = blobs.put("text/x-diff; charset=utf-8", diff(base, changed).getBytes(StandardCharsets.UTF_8));
         jdbc.update("update repository_work_item set review_blob_id=?,final_sha256=? where run_id=?",
                 blob, finalSnapshot.sha256(), runId);
-        return new ReviewBundle((String)row.get("base_commit"), (String)row.get("seed_sha256"),
+        return new ReviewBundle((String)row.get("base_commit"), originalSeed,
                 finalSnapshot.sha256(), blob, checks(runId), null);
+    }
+
+    /** Standalone runs have no Project terms and retain their existing write policy. */
+    public void validateProjectWrite(String runId, String path) {
+        ProjectStepTerms step = projectStep(runId);
+        if (step != null) new StepPathPolicy(step.allowedPaths()).validateWrite(path);
+    }
+
+    private void validateProjectSubmission(String runId, SnapshotRef finalSnapshot, ProjectStepTerms step) {
+        var policy = new StepPathPolicy(step.allowedPaths());
+        policy.validateDiff(workspaces.files(runId, new SnapshotRef(step.originalSeedSha256())),
+                workspaces.files(runId, finalSnapshot));
+        boolean checked = checks(runId).stream().anyMatch(receipt ->
+                step.requiredCheck().equals(receipt.operation()) &&
+                finalSnapshot.sha256().equals(receipt.snapshotSha256()) &&
+                "SUCCEEDED".equals(receipt.status()) && Integer.valueOf(0).equals(receipt.exitCode()) &&
+                !receipt.uncertain());
+        if (!checked) throw new IllegalArgumentException("A successful certain required " +
+                step.requiredCheck() + " check is needed for the final snapshot");
+    }
+
+    private ProjectStepTerms projectStep(String runId) {
+        var specifications = jdbc.queryForList("select r.spec_json::text from project_step_attempt a " +
+                "join run_request r on r.run_id=a.run_id where a.run_id=?", String.class, runId);
+        if (specifications.isEmpty()) return null;
+        RunSpec spec = json.readValue(specifications.getFirst(), RunSpec.class);
+        if (spec.projectStepTerms() == null)
+            throw new IllegalStateException("Project child has no frozen step terms");
+        return spec.projectStepTerms();
     }
 
     public List<CheckReceipt> checks(String runId) {
         return jdbc.query("select invocation_id,operation,snapshot_sha256,status,result_json->>'exitCode'," +
-                        "result_json->>'uncertain',result_json->>'logBlobId' from runner_invocation where run_id=? order by invocation_id",
+                        "(uncertain or coalesce((result_json->>'uncertain')::boolean,false))," +
+                        "result_json->>'logBlobId' from runner_invocation where run_id=? order by invocation_id",
                 (rs, n) -> new CheckReceipt(rs.getString(1), rs.getString(2), rs.getString(3),
                         rs.getString(4), rs.getString(5) == null ? null : Integer.valueOf(rs.getString(5)),
-                        Boolean.parseBoolean(rs.getString(6)),rs.getString(7)), runId);
+                        rs.getBoolean(6),rs.getString(7)), runId);
     }
 
-    static String diff(java.util.Map<String, String> base, java.util.Map<String, String> changed) {
+    public static String diff(java.util.Map<String, String> base, java.util.Map<String, String> changed) {
         var paths = new TreeSet<String>(); paths.addAll(base.keySet()); paths.addAll(changed.keySet());
         var out = new StringBuilder();
         for (String path : paths) {

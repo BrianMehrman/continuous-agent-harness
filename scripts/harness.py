@@ -52,12 +52,12 @@ class ApiClient:
             raise ApiHttpError(error.code, detail) from error
 
 
-def event_stream(client, run_id, after=0, follow=False, interval=1.0):
+def event_stream(client, run_id, after=0, follow=False, interval=1.0, resource="runs"):
     """Yield each sequence once; reconnect after transient transport failures."""
     cursor = after
     while True:
         try:
-            events = client.request("GET", f"/api/runs/{quote(run_id)}/events?after={cursor}")
+            events = client.request("GET", f"/api/{resource}/{quote(run_id)}/events?after={cursor}")
         except ApiHttpError as error:
             if not follow or not (error.status in (408, 429) or 500 <= error.status < 600):
                 raise
@@ -158,6 +158,74 @@ def parser():
     download.add_argument("run_id")
     download.add_argument("digest")
     download.add_argument("--output", type=Path, required=True)
+    project_create = commands.add_parser("project-create")
+    project_create.add_argument("project_id")
+    project_create.add_argument("--goal", required=True)
+    project_create.add_argument("--spec", type=Path, required=True)
+    project_create.add_argument("--plan", type=Path, required=True)
+    project_create.add_argument("--mode", choices=("AGENT", "HUMAN"))
+    project_create.add_argument("--command-id")
+    project_status = commands.add_parser("project-status")
+    project_status.add_argument("project_id")
+    project_diff = commands.add_parser("project-diff")
+    project_diff.add_argument("project_id")
+    project_diff.add_argument("digest")
+    project_diff.add_argument("--output", type=Path, required=True)
+    project_events = commands.add_parser("project-events")
+    project_events.add_argument("project_id")
+    project_events.add_argument("--after", type=int, default=0)
+    project_events.add_argument("--follow", action="store_true")
+    project_freeze = commands.add_parser("project-freeze")
+    project_freeze.add_argument("project_id")
+    project_freeze.add_argument("--expected-version", type=int, required=True)
+    project_freeze.add_argument("--terms", type=Path, required=True,
+                                help="JSON file with frozen developer and reviewer terms")
+    project_freeze.add_argument("--command-id")
+    for name, document in (("project-revise-spec", "spec"), ("project-revise-plan", "plan")):
+        revision = commands.add_parser(name)
+        revision.add_argument("project_id")
+        revision.add_argument("--expected-version", type=int, required=True)
+        revision.add_argument(f"--{document}", type=Path, required=True)
+        revision.add_argument("--command-id")
+    document_decision = commands.add_parser("project-review-document")
+    document_decision.add_argument("project_id")
+    document_decision.add_argument("--expected-version", type=int, required=True)
+    document_decision.add_argument("--gate", choices=("SPEC", "PLAN"), required=True)
+    document_decision.add_argument("--digest", required=True)
+    document_decision.add_argument("--decision", choices=("APPROVE", "REVISE"), required=True)
+    document_decision.add_argument("--reason")
+    document_decision.add_argument("--command-id")
+    step_decision = commands.add_parser("project-review-step")
+    step_decision.add_argument("project_id")
+    step_decision.add_argument("--expected-version", type=int, required=True)
+    step_decision.add_argument("--plan-version", type=int, required=True)
+    step_decision.add_argument("--step-id", required=True)
+    step_decision.add_argument("--attempt", type=int, required=True)
+    step_decision.add_argument("--candidate-sha256", required=True)
+    step_decision.add_argument("--decision", choices=("APPROVE", "REVISE"), required=True)
+    step_decision.add_argument("--reason")
+    step_decision.add_argument("--command-id")
+    project_continue = commands.add_parser("project-continue")
+    project_continue.add_argument("project_id")
+    project_continue.add_argument("--expected-version", type=int, required=True)
+    project_continue.add_argument("--guidance", required=True)
+    project_continue.add_argument("--max-attempts", type=int, required=True)
+    project_continue.add_argument("--command-id")
+    project_stop = commands.add_parser("project-stop")
+    project_stop.add_argument("project_id")
+    project_stop.add_argument("--expected-version", type=int, required=True)
+    project_stop.add_argument("--command-id")
+    project_resume = commands.add_parser("project-resume-child")
+    project_resume.add_argument("project_id")
+    project_resume.add_argument("run_id")
+    project_resume.add_argument("--expected-version", type=int, required=True)
+    project_resume.add_argument("--expected-run-version", type=int, required=True)
+    project_resume.add_argument("--turns", type=int, default=0)
+    project_resume.add_argument("--tools", type=int, default=0)
+    project_resume.add_argument("--minutes", type=int, default=0)
+    project_resume.add_argument("--cost")
+    project_resume.add_argument("--hint")
+    project_resume.add_argument("--command-id")
     return root
 
 
@@ -235,6 +303,83 @@ def main(argv=None):
         args.output.write_bytes(data)
         print(f"wrote {len(data)} bytes to {args.output}")
         return 0
+    elif args.command == "project-create":
+        body = {"projectId": args.project_id, "commandId": args.command_id or str(uuid.uuid4()),
+                "goal": args.goal, "specMarkdown": args.spec.read_text(encoding="utf-8"),
+                "plan": json.loads(args.plan.read_text(encoding="utf-8"))}
+        if args.mode is not None:
+            body["mode"] = args.mode
+        result = client.request("POST", "/api/projects", body)
+    elif args.command == "project-status":
+        result = client.request("GET", f"/api/projects/{quote(args.project_id)}")
+    elif args.command == "project-diff":
+        if len(args.digest) != 64 or any(c not in "0123456789abcdef" for c in args.digest):
+            raise ValueError("digest must be a lowercase SHA-256 hex string")
+        data = client.request("GET", f"/api/projects/{quote(args.project_id)}/diffs/{args.digest}", binary=True)
+        args.output.write_bytes(data)
+        print(f"wrote {len(data)} bytes to {args.output}")
+        return 0
+    elif args.command == "project-events":
+        if args.after < 0:
+            raise ValueError("--after must be nonnegative")
+        for event in event_stream(client, args.project_id, args.after, args.follow, resource="projects"):
+            print(json.dumps(event, sort_keys=True), flush=True)
+        return 0
+    elif args.command == "project-freeze":
+        result = client.request("POST", f"/api/projects/{quote(args.project_id)}/freeze", {
+            "commandId": args.command_id or str(uuid.uuid4()),
+            "expectedVersion": args.expected_version,
+            "terms": json.loads(args.terms.read_text(encoding="utf-8")),
+        })
+    elif args.command == "project-revise-spec":
+        result = client.request("POST", f"/api/projects/{quote(args.project_id)}/spec", {
+            "commandId": args.command_id or str(uuid.uuid4()),
+            "expectedVersion": args.expected_version,
+            "specMarkdown": args.spec.read_text(encoding="utf-8"),
+        })
+    elif args.command == "project-revise-plan":
+        result = client.request("POST", f"/api/projects/{quote(args.project_id)}/plan", {
+            "commandId": args.command_id or str(uuid.uuid4()),
+            "expectedVersion": args.expected_version,
+            "plan": json.loads(args.plan.read_text(encoding="utf-8")),
+        })
+    elif args.command == "project-review-document":
+        body = {"commandId": args.command_id or str(uuid.uuid4()),
+                "expectedVersion": args.expected_version, "gate": args.gate,
+                "digest": args.digest, "decision": args.decision}
+        if args.reason is not None:
+            body["reason"] = args.reason
+        result = client.request("POST", f"/api/projects/{quote(args.project_id)}/document-decision", body)
+    elif args.command == "project-review-step":
+        body = {"commandId": args.command_id or str(uuid.uuid4()),
+                "expectedVersion": args.expected_version, "planVersion": args.plan_version,
+                "stepId": args.step_id, "attempt": args.attempt,
+                "candidateSha256": args.candidate_sha256, "decision": args.decision}
+        if args.reason is not None:
+            body["reason"] = args.reason
+        result = client.request("POST", f"/api/projects/{quote(args.project_id)}/step-decision", body)
+    elif args.command == "project-continue":
+        result = client.request("POST", f"/api/projects/{quote(args.project_id)}/continue", {
+            "commandId": args.command_id or str(uuid.uuid4()),
+            "expectedVersion": args.expected_version, "guidance": args.guidance,
+            "maxAttempts": args.max_attempts,
+        })
+    elif args.command == "project-stop":
+        result = client.request("POST", f"/api/projects/{quote(args.project_id)}/stop", {
+            "commandId": args.command_id or str(uuid.uuid4()),
+            "expectedVersion": args.expected_version,
+        })
+    elif args.command == "project-resume-child":
+        body = {"commandId": args.command_id or str(uuid.uuid4()),
+                "expectedVersion": args.expected_version, "runId": args.run_id,
+                "expectedRunVersion": args.expected_run_version,
+                "extraTurns": args.turns, "extraToolCalls": args.tools,
+                "extraMinutes": args.minutes}
+        if args.cost is not None:
+            body["extraCostMicros"] = dollars_to_micros(args.cost)
+        if args.hint is not None:
+            body["hint"] = args.hint
+        result = client.request("POST", f"/api/projects/{quote(args.project_id)}/resume-child", body)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0
 

@@ -89,6 +89,18 @@ public class RunActivitiesImpl implements RunActivities {
                     "Read relevant files, make a focused change, run checks, then submit a concise summary. " +
                     "A failed check must be reported honestly. Submit means ready for human review; changes are not applied to the live repository.";
             task = "Task: " + item.get("title") + "\nBase commit: " + item.get("base_commit") + "\nInstructions:\n" + instructions;
+            if (spec.projectStepTerms() != null) {
+                var step = spec.projectStepTerms();
+                system = "Edit the frozen Project snapshot using the six provided tools. " +
+                        "Work within the listed step paths, run the required host check for the final snapshot, " +
+                        "then submit a concise summary for independent Project review. " +
+                        "A failed check must be reported honestly; changes are not applied to the live repository.";
+                task = "Project: " + step.projectId() + "\nExecution: " + step.executionId() +
+                        "\nPlan version: " + step.planVersion() +
+                        "\nPlan SHA-256: " + step.planSha256() + "\nStep: " + step.stepId() +
+                        "\nAttempt: " + step.attempt() + "\nCriteria:\n- " +
+                        String.join("\n- ", step.criteria()) + "\n" + task;
+            }
         } else {
             task = workspaces.files(spec.runId(), new SnapshotRef(spec.seedSnapshotSha256())).get("REQUIREMENTS.md");
             if (task == null) throw new IllegalStateException("Benchmark requirements are missing");

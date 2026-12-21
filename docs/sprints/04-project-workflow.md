@@ -1,6 +1,6 @@
 # Sprint 04 — Project workflow and independent review (M3)
 
-Status: Planning. Brian chose **Project** and **agent review by default** on 2026-12-19. The revised [M3 design](../specs/m3-project-workflow.md) and [implementation plan](../plans/2026-12-19-m3-project-workflow.md) await review. No M3 implementation PR has merged.
+Status: In progress. Brian chose **Project** and **agent review by default** on 2026-12-19. The [M3 design](../specs/m3-project-workflow.md) and [implementation plan](../plans/2026-12-19-m3-project-workflow.md) are approved. Task 1 merged in PR #47; the remaining tasks are being built on one integration branch for a single PR.
 
 Milestone: [M3](../plans/roadmap.md#milestones)
 
@@ -14,7 +14,7 @@ Mark a package done only after its PR merges. Plan checkboxes track work within 
 
 | # | Work | Plan task | PR | Done |
 | --- | --- | --- | --- | --- |
-| 1 | Canonical plan and step path rules | 1 | — | [ ] |
+| 1 | Canonical plan and step path rules | 1 | [#47](https://github.com/BrianMehrman/continuous-agent-harness/pull/47) | [x] |
 | 2 | Immutable documents and durable project records | 2 | — | [ ] |
 | 3 | Independent reviewer contract and role | 3 | — | [ ] |
 | 4 | Durable reviewer invocation | 4 | — | [ ] |

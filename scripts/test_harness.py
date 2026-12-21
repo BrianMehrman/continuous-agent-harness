@@ -4,6 +4,7 @@ import unittest
 import urllib.error
 import io
 import json
+import tempfile
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("harness", pathlib.Path(__file__).with_name("harness.py"))
@@ -121,6 +122,85 @@ class CostCliTest(unittest.TestCase):
             with patch("sys.stdout", new_callable=io.StringIO) as output:
                 self.assertEqual(0, harness.main(["status", "run-1"]))
         self.assertIn("role developer · claude-haiku-5-5 · $1.12 (+$0.04 est) of $4.50 / $5.00", output.getvalue())
+
+
+class ProjectCliTest(unittest.TestCase):
+    def test_project_events_and_scoped_diff(self):
+        class Client:
+            def request(self, method, path):
+                self.path = path
+                return [{"sequence": 1, "type": "CREATED"}]
+        client = Client()
+        self.assertEqual(1, next(harness.event_stream(client, "project/1", resource="projects"))["sequence"])
+        self.assertEqual("/api/projects/project%2F1/events?after=0", client.path)
+        with tempfile.TemporaryDirectory() as root:
+            output = pathlib.Path(root) / "change.diff"
+            digest = "a" * 64
+            with patch.object(harness.ApiClient, "request", return_value=b"diff\n") as request:
+                with patch("sys.stdout", new_callable=io.StringIO):
+                    self.assertEqual(0, harness.main(["project-diff", "project/1", digest,
+                        "--output", str(output)]))
+            self.assertEqual(b"diff\n", output.read_bytes())
+            request.assert_called_once_with("GET", f"/api/projects/project%2F1/diffs/{digest}", binary=True)
+
+    def test_create_reads_local_documents_and_defaults_agent_mode(self):
+        with tempfile.TemporaryDirectory() as root:
+            spec = pathlib.Path(root) / "spec.md"
+            plan = pathlib.Path(root) / "plan.json"
+            spec.write_text("# Exact requirements\n", encoding="utf-8")
+            plan.write_text('{"schemaVersion":1,"projectId":"project 1"}', encoding="utf-8")
+            with patch.object(harness.ApiClient, "request", return_value={"projectId": "project 1"}) as request:
+                with patch("sys.stdout", new_callable=io.StringIO):
+                    self.assertEqual(0, harness.main(["project-create", "project 1", "--goal", "Do work",
+                        "--spec", str(spec), "--plan", str(plan), "--command-id", "create-1"]))
+        self.assertEqual("/api/projects", request.call_args.args[1])
+        payload = request.call_args.args[2]
+        self.assertEqual("# Exact requirements\n", payload["specMarkdown"])
+        self.assertEqual("project 1", payload["plan"]["projectId"])
+        self.assertNotIn("mode", payload)
+
+    def test_freeze_and_revision_read_files_and_keep_version(self):
+        with tempfile.TemporaryDirectory() as root:
+            terms = pathlib.Path(root) / "terms.json"
+            plan = pathlib.Path(root) / "plan.json"
+            terms.write_text('{"developer":{"profileRevision":"dev"},"reviewer":{"profileRevision":"review"}}')
+            plan.write_text('{"version":2}')
+            with patch.object(harness.ApiClient, "request", return_value={"status": "DRAFT"}) as request:
+                with patch("sys.stdout", new_callable=io.StringIO):
+                    harness.main(["project-freeze", "project/1", "--expected-version", "4",
+                        "--terms", str(terms), "--command-id", "freeze-1"])
+                    harness.main(["project-revise-plan", "project/1", "--expected-version", "5",
+                        "--plan", str(plan), "--command-id", "revise-1"])
+        self.assertEqual("/api/projects/project%2F1/freeze", request.call_args_list[0].args[1])
+        self.assertEqual(4, request.call_args_list[0].args[2]["expectedVersion"])
+        self.assertEqual("review", request.call_args_list[0].args[2]["terms"]["reviewer"]["profileRevision"])
+        self.assertEqual(2, request.call_args_list[1].args[2]["plan"]["version"])
+
+    def test_human_decision_and_bounded_continuation_payloads(self):
+        with patch.object(harness.ApiClient, "request", return_value={"status": "NEEDS_OPERATOR"}) as request:
+            with patch("sys.stdout", new_callable=io.StringIO):
+                harness.main(["project-review-step", "project-1", "--expected-version", "8",
+                    "--plan-version", "2", "--step-id", "first", "--attempt", "3",
+                    "--candidate-sha256", "a" * 64, "--decision", "REVISE",
+                    "--reason", "Missing check", "--command-id", "review-1"])
+                harness.main(["project-continue", "project-1", "--expected-version", "9",
+                    "--guidance", "Investigate", "--max-attempts", "2", "--command-id", "continue-1"])
+        self.assertEqual("REVISE", request.call_args_list[0].args[2]["decision"])
+        self.assertEqual("Missing check", request.call_args_list[0].args[2]["reason"])
+        self.assertEqual(2, request.call_args_list[1].args[2]["maxAttempts"])
+
+    def test_project_child_resume_carries_both_versions(self):
+        with patch.object(harness.ApiClient, "request", return_value={"status": "PAUSED"}) as request:
+            with patch("sys.stdout", new_callable=io.StringIO):
+                harness.main(["project-resume-child", "project-1", "run-1",
+                    "--expected-version", "7", "--expected-run-version", "3",
+                    "--turns", "5", "--cost", "0.25", "--command-id", "resume-1"])
+        self.assertEqual("/api/projects/project-1/resume-child", request.call_args.args[1])
+        payload = request.call_args.args[2]
+        self.assertEqual(7, payload["expectedVersion"])
+        self.assertEqual(3, payload["expectedRunVersion"])
+        self.assertEqual(250000, payload["extraCostMicros"])
+
 
 
 
